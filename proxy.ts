@@ -1,5 +1,4 @@
-﻿
-import {
+﻿import {
   NextResponse,
   type NextRequest,
 } from "next/server";
@@ -16,7 +15,6 @@ import {
 const protectedRoutes = [
   "/assessment",
   "/corporate-brain",
-  "/digital-workforce",
   "/discovery",
   "/employee-experience",
   "/admin",
@@ -27,6 +25,7 @@ const protectedRoutes = [
   "/approvals",
   "/departments",
   "/hr-dashboard",
+  "/recruitment",
 ];
 
 const guestRoutes = [

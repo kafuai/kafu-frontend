@@ -10,6 +10,7 @@ import {
   ArrowRight,
   ArrowLeft,
   Loader2,
+   Gauge,
 } from "lucide-react";
 
 import { supabase } from "@/lib/supabase";
@@ -46,6 +47,12 @@ const CONTENT = {
         href: "/admin/manage",
         icon: Building2,
       },
+      {
+        id: "recruitment-quotas",
+        title: "حصص تحليل التوظيف",
+        href: "/admin/recruitment-quotas",
+        icon: Gauge,
+      },
     ],
   },
 
@@ -78,6 +85,12 @@ const CONTENT = {
         title: "Manage Organizations",
         href: "/admin/manage",
         icon: Building2,
+      },
+      {
+        id: "recruitment-quotas",
+        title: "Recruitment AI Quotas",
+        href: "/admin/recruitment-quotas",
+        icon: Gauge,
       },
     ],
   },

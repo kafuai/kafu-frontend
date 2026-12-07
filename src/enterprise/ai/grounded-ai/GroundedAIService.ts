@@ -70,6 +70,10 @@ export class GroundedAIService {
           messages,
           model:
             request.model,
+          maxOutputTokens:
+            request.maxOutputTokens,
+          reasoningEffort:
+            request.reasoningEffort,
           correlationId:
             request.correlationId,
           metadata: {

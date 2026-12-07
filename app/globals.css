@@ -1184,3 +1184,14 @@ html, body, * {
   display: none;
 }
 
+/* White text only on primary brand buttons */
+a[class*="bg-[var(--brand-primary)]"],
+button[class*="bg-[var(--brand-primary)]"] {
+  color: #fff !important;
+}
+
+a[class*="bg-[var(--brand-primary)]"] svg,
+button[class*="bg-[var(--brand-primary)]"] svg {
+  color: #fff !important;
+}
+

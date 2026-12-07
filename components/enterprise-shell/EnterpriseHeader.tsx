@@ -30,6 +30,8 @@ import {
   LayoutDashboardIcon,
   BriefcaseBusiness,
   Fingerprint,
+  Briefcase,
+  Settings,
   } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 
@@ -64,7 +66,6 @@ const navigationItems: readonly NavigationGroup[] = [
     children: [
       { key: "dashboard", href: "/dashboard", icon:  LayoutDashboardIcon, permission: PERMISSIONS.DASHBOARD_USE},
       { key: "corporateBrain", href: "/corporate-brain", icon: BrainCircuit, permission: PERMISSIONS.CORPORATE_BRAIN_VIEW },
-      { key: "digitalWorkforce", href: "/digital-workforce", icon: Bot, permission: PERMISSIONS.DIGITAL_WORKFORCE_VIEW },
     ]
   },
   {
@@ -96,6 +97,15 @@ const navigationItems: readonly NavigationGroup[] = [
       { key: "holidays", href: "/attendance/holidays", icon: CalendarDays, permission: PERMISSIONS.ATTENDANCE_MANAGE },
       { key: "deductions", href: "/attendance/deductions", icon: Calculator, permission: PERMISSIONS.ATTENDANCE_MANAGE },
       { key : "devices", href: "/attendance/devices", icon: Fingerprint, permission: PERMISSIONS.ATTENDANCE_MANAGE },
+    ]
+  },
+  {
+    key: "recruitment",
+    icon: Briefcase,
+    children: [
+      { key: "dashboard", href: "/recruitment", icon: LayoutDashboard, permission: PERMISSIONS.RECRUITMENT_VIEW },
+      { key: "jobs", href: "/recruitment/jobs", icon: Briefcase, permission: PERMISSIONS.RECRUITMENT_VIEW }, 
+      { key: "settings", href: "/recruitment/settings", icon: Settings, permission: PERMISSIONS.RECRUITMENT_MANAGE },
     ]
   },
   {
@@ -154,7 +164,11 @@ const HEADER_CONTENT = {
       hrDashboard: "لوحة الموارد البشرية",
       attendanceDashboard: "لوحة الحضور والانصراف",
       devices: "أجهزة الحضور",
-      myRequest: "طلباتي"
+      myRequest: "طلباتي",
+      recruitment: "التوظيف",
+      jobs: "الوظائف",
+      candidates: "المرشحون",
+      settings: "الإعدادات",
     }
   },
   en: {
@@ -195,7 +209,11 @@ const HEADER_CONTENT = {
       hrDashboard: "HR Dashboard",
       attendanceDashboard: "Attendance & Infractions Dashboard",
       devices: "Attendance Devices",
-      myRequest: "My Request"
+      myRequest: "My Request",
+      recruitment: "Recruitment",
+      jobs: "Jobs",
+      candidates: "Candidates",
+      settings: "Settings",
     }
   },
 } as const;

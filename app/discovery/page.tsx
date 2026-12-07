@@ -221,7 +221,7 @@ export default function DiscoveryPage() {
       setMessage(`${t.messages.saveSuccess} ${communicationResult.messageCount} ${t.messages.entries} ${t.messages.andText} ${communicationResult.attachmentCount} ${t.messages.attachments}.`);
 
       window.setTimeout(() => {
-        router.push("/corporate-brain");
+        router.push("/dashboard");
       }, 1100);
     } catch (error) {
       setLoading(false);
