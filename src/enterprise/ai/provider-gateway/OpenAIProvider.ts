@@ -62,6 +62,14 @@ export class OpenAIProvider
             this.toOpenAIInput(
               request.messages,
             ),
+
+          ...(request.maxOutputTokens
+            ? { max_output_tokens: request.maxOutputTokens }
+            : {}),
+
+          ...(request.reasoningEffort
+            ? { reasoning: { effort: request.reasoningEffort } }
+            : {}),
         });
 
       return {

@@ -50,6 +50,10 @@ export interface GroundedAIRequest {
   provider?: AIProviderId;
   model?: string;
 
+  /** Optional cost controls, passed through to the provider. */
+  maxOutputTokens?: number;
+  reasoningEffort?: "minimal" | "low" | "medium" | "high";
+
   correlationId?: string;
 
   instructions?: string;
