@@ -93,8 +93,7 @@ export async function POST(request: Request) {
     const locById = new Map((locs ?? []).map((l) => [l.id as string, l as LocationRow]));
 
     // الإجازات المعتمدة
-    const leaves = (await new LeaveManager(supabase).list(organizationId))
-      .filter((l) => l.status === "approved");
+    const leaves = await new LeaveManager(supabase).list(organizationId, undefined, { status: "approved" });
     const onLeave = (userId: string, d: string) =>
       leaves.find((l) =>
         l.employeeId === userId && toDateKey(l.startDate) <= d && toDateKey(l.endDate) >= d);

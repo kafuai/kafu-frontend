@@ -90,13 +90,18 @@ function isSaudiNationality(value: string): boolean {
 
 async function getContext() {
   const supabase = await createSupabaseServerClient();
-  const { data: { user }, error: authError } = await supabase.auth.getUser();
 
-  if (authError || !user) {
+  const { data: claimsData, error: authError } = await supabase.auth.getClaims();
+  const userId = claimsData?.claims?.sub as string | undefined;
+
+  if (authError || !userId) {
     return { error: NextResponse.json({ error: "Unauthorized" }, { status: 401 }) };
   }
 
+  const user = { id: userId };
+
   const identity = await resolveWorkspaceIdentity(supabase);
+  // ... باقي الدالة بدون تغيير
 
   if (!identity?.organizationId) {
     return { error: NextResponse.json({ error: "Workspace not found" }, { status: 403 }) };

@@ -37,7 +37,7 @@ export async function GET(request: Request) {
     const winFrom = new Date(Date.parse(`${addDays(from, -1)}T00:00:00Z`)).toISOString();
     const winTo = new Date(Date.parse(`${addDays(to, 3)}T00:00:00Z`)).toISOString();
 
-    const [asg, evs, corr, hol, stored] = await Promise.all([
+    const [asg, evs, corr, hol, stored, leavesAll, props] = await Promise.all([
       supabase.from("shift_assignments")
         .select("id,user_id,shift_id,location_id,effective_from,effective_to")
         .eq("organization_id", organizationId).eq("user_id", user.id)
@@ -56,14 +56,19 @@ export async function GET(request: Request) {
       supabase.from("attendance_days").select("id,work_date,status")
         .eq("organization_id", organizationId).eq("user_id", user.id)
         .gte("work_date", from).lte("work_date", to),
+      new LeaveManager(supabase).list(organizationId, user.id),
+      // المقترحات بالتاريخ بدل dayIds، فما نحتاج ننتظر النتائج السابقة
+      supabase.from("attendance_deduction_proposals")
+        .select("id,attendance_day_id,incident_type,status,original_amount,final_amount")
+        .eq("organization_id", organizationId).eq("user_id", user.id)
+        .gte("incident_date", from).lte("incident_date", to),
     ]);
-    for (const r of [asg, evs, corr, hol, stored]) if (r.error) throw new Error(r.error.message);
+    for (const r of [asg, evs, corr, hol, stored, props]) if (r.error) throw new Error(r.error.message);
 
     const assignments = (asg.data ?? []) as AssignmentRow[];
     const { shiftById, locById } = await hydrate(supabase, organizationId, assignments);
 
-    const leaves = (await new LeaveManager(supabase).list(organizationId, user.id))
-      .filter((l) => l.status === "approved");
+    const leaves = await new LeaveManager(supabase).list(organizationId, undefined, { status: "approved" });
     const onLeave = (d: string) =>
       leaves.some((l) => toDateKey(l.startDate) <= d && toDateKey(l.endDate) >= d);
 
@@ -126,20 +131,14 @@ export async function GET(request: Request) {
     }
 
     // مقترحات الخصم الخاصة بصاحب الجلسة فقط
-    const dayIds = rows.map((r) => r.dayId).filter(Boolean) as string[];
+    // const dayIds = rows.map((r) => r.dayId).filter(Boolean) as string[];
     const byDay = new Map<string, any[]>();
-    for (let i = 0; i < dayIds.length; i += 100) {
-      const { data: props } = await supabase.from("attendance_deduction_proposals")
-        .select("id,attendance_day_id,incident_type,status,original_amount,final_amount")
-        .eq("organization_id", organizationId).eq("user_id", user.id)
-        .in("attendance_day_id", dayIds.slice(i, i + 100));
-      for (const p of props ?? []) {
-        const list = byDay.get(p.attendance_day_id) ?? [];
-        list.push(p);
-        byDay.set(p.attendance_day_id, list);
-      }
+    for (const p of props.data ?? []) {
+      const list = byDay.get(p.attendance_day_id) ?? [];
+      list.push(p);
+      byDay.set(p.attendance_day_id, list);
     }
-    for (const r of rows) r.proposals = r.dayId ? byDay.get(r.dayId) ?? [] : [];
+    for (const r of rows) r.proposals = r.dayId ? byDay.get(r.dayId) ?? [] : [];    for (const r of rows) r.proposals = r.dayId ? byDay.get(r.dayId) ?? [] : [];
 
     rows.sort((x, y) => (x.date < y.date ? 1 : x.date > y.date ? -1 : 0));
     return NextResponse.json({ userId: user.id, data: rows });

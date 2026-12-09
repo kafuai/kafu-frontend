@@ -9,6 +9,7 @@ import {
   LeaveRequestInput,
   LeaveType,
   LeaveAttachment,
+  LeaveStatus,
 } from "../types/leaveTypes";
 import { toDateKey } from "../utils/leaveValidator";
 
@@ -339,33 +340,17 @@ async reject(
   async list(
     organizationId?: string,
     employeeId?: string,
+    filters?: { status?: LeaveStatus },
   ): Promise<LeaveRequest[]> {
     let query = this.supabase
       .from("employee_requests")
-      .select(
-        "id,user_id,organization_id,company_id,request_type,status,description,request_data,created_at, reviewed_by, reviewed_at",
-      )
-      .eq(
-        "request_type",
-        "leave",
-      )
-      .order("created_at", {
-        ascending: false,
-      });
+      .select("id,user_id,organization_id,company_id,request_type,status,description,request_data,created_at,reviewed_by,reviewed_at")
+      .eq("request_type", "leave")
+      .order("created_at", { ascending: false });
 
-    if (organizationId) {
-      query = query.eq(
-        "organization_id",
-        organizationId,
-      );
-    }
-
-    if (employeeId) {
-      query = query.eq(
-        "user_id",
-        employeeId,
-      );
-    }
+    if (organizationId) query = query.eq("organization_id", organizationId);
+    if (employeeId) query = query.eq("user_id", employeeId);
+    if (filters?.status) query = query.eq("status", filters.status);
 
     const {
       data,

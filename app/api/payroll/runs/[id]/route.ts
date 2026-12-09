@@ -97,8 +97,11 @@ export async function PATCH(request: Request, context: RouteContext) {
     if (!isUuid(id)) return NextResponse.json({ error: "Invalid run ID" }, { status: 400 });
 
     const supabase = await createSupabaseServerClient();
-    const { data: { user }, error: authError } = await supabase.auth.getUser();
-    if (authError || !user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+
+    const { data: claimsData, error: authError } = await supabase.auth.getClaims();
+    const userId = claimsData?.claims?.sub as string | undefined;
+    if (authError || !userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    const user = { id: userId };
 
     const identity = await resolveWorkspaceIdentity(supabase);
     if (!identity?.organizationId) return NextResponse.json({ error: "Workspace not found" }, { status: 403 });
@@ -211,8 +214,11 @@ export async function DELETE(request: Request, context: RouteContext) {
     if (!isUuid(id)) return NextResponse.json({ error: "Invalid run ID" }, { status: 400 });
 
     const supabase = await createSupabaseServerClient();
-    const { data: { user }, error: authError } = await supabase.auth.getUser();
-    if (authError || !user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+
+    const { data: claimsData, error: authError } = await supabase.auth.getClaims();
+    const userId = claimsData?.claims?.sub as string | undefined;
+    if (authError || !userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    const user = { id: userId };
 
     const identity = await resolveWorkspaceIdentity(supabase);
     if (!identity?.organizationId) return NextResponse.json({ error: "Workspace not found" }, { status: 403 });

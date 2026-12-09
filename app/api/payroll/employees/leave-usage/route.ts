@@ -30,12 +30,18 @@ function currentRiyadhYear(): number {
 
 async function getAuthorizedContext() {
   const supabase = await createSupabaseServerClient();
-  const { data: { user }, error: authError } = await supabase.auth.getUser();
-  if (authError || !user) {
+
+  const { data: claimsData, error: authError } = await supabase.auth.getClaims();
+  const userId = claimsData?.claims?.sub as string | undefined;
+
+  if (authError || !userId) {
     return { error: NextResponse.json({ error: "Unauthorized" }, { status: 401 }) };
   }
 
+  const user = { id: userId };
+
   const identity = await resolveWorkspaceIdentity(supabase);
+  // ... باقي الدالة بدون تغيير (فيها user.id تحت وهو شغال)
   if (!identity?.organizationId || !hasPermission(identity.role ?? "", PERMISSIONS.PAYROLL_EMPLOYEES_MANAGE)) {
     return { error: NextResponse.json({ error: "Forbidden" }, { status: 403 }) };
   }

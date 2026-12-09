@@ -7,7 +7,7 @@ import { loadUserSchedules, pickFocus, type Candidate } from "@/src/enterprise/b
 import { evaluateDay, pickEffectiveEvents } from "@/src/enterprise/business/attendance/core/attendanceEvaluator";
 import { LeaveManager, toDateKey } from "@/src/enterprise/business/leave";
 import { CHECKOUT_GRACE_MINUTES, DEFAULT_TZ } from "@/src/enterprise/business/attendance/utils/schedule";
-import { dateKeyInTz } from "@/src/enterprise/business/attendance/utils/time";
+import { addDays, dateKeyInTz } from "@/src/enterprise/business/attendance/utils/time";
 
 const MINUTE_MS = 60_000;
 
@@ -20,55 +20,91 @@ export async function GET() {
     const now = Date.now();
     const admin = createSupabaseAdminClient();
     const todayKey = dateKeyInTz(now, DEFAULT_TZ);
-    const { data: todayHolidayRows, error: todayHolidayError } = await admin
-      .from("organization_holidays").select("holiday_period_id")
-      .eq("organization_id", organizationId).eq("holiday_date", todayKey);
-    if (todayHolidayError) throw new Error(todayHolidayError.message);
-    const todayIsHoliday = Boolean(todayHolidayRows?.length);
-    const { hasAssignment, candidates } = await loadUserSchedules(supabase, organizationId, user.id, now);
+    const [holidaysRes, holidayAssignRes, schedules, allLeaves] = await Promise.all([
+      admin
+        .from("organization_holidays")
+        .select("holiday_date,holiday_period_id")
+        .eq("organization_id", organizationId)
+        .gte("holiday_date", addDays(todayKey, -1))
+        .lte("holiday_date", addDays(todayKey, 2)),
+      admin
+        .from("organization_holiday_assignments")
+        .select("holiday_period_id")
+        .eq("organization_id", organizationId)
+        .eq("user_id", user.id),
+      loadUserSchedules(supabase, organizationId, user.id, now),
+      new LeaveManager(supabase).list(organizationId, user.id),
+    ]);
+
+    if (holidaysRes.error) throw new Error(holidaysRes.error.message);
+    if (holidayAssignRes.error) throw new Error(holidayAssignRes.error.message);
+
+    const holidays = (holidaysRes.data ?? []) as { holiday_date: string; holiday_period_id: string | null }[];
+    const allowedPeriods = new Set(
+      (holidayAssignRes.data ?? []).map((a) => a.holiday_period_id as string),
+    );
+    const todayIsHoliday = holidays.some((h) => h.holiday_date === todayKey);
+
+    const { hasAssignment, candidates } = schedules;
     if (!hasAssignment) {
-      return NextResponse.json({ userId: user.id, blockedReason: todayIsHoliday ? "official_holiday" : "no_assignment", current: null, next: null, recent: null, isOfficialHoliday: todayIsHoliday });
+      return NextResponse.json({
+        userId: user.id,
+        blockedReason: todayIsHoliday ? "official_holiday" : "no_assignment",
+        current: null, next: null, recent: null,
+        isOfficialHoliday: todayIsHoliday,
+      });
     }
 
     const { current, next, recent } = pickFocus(candidates, now);
-    const leaves = (await new LeaveManager(supabase).list(organizationId, user.id)).filter((l) => l.status === "approved");
+    const leaves = allLeaves.filter((l) => l.status === "approved");
 
-    const build = async (c: Candidate | null) => {
-      if (!c) return null;
-      const s = c.schedule;
-      const from = new Date(s.start - s.earlyCheckinMinutes * 60_000).toISOString();
-      const to = new Date(s.end + 6 * 3_600_000).toISOString();
-      const { data: evs, error: eventsError } = await supabase
+    const picked = [current, next, recent].filter((c): c is Candidate => c !== null);
+    let allEvents: any[] = [];
+    if (picked.length > 0) {
+      const fromMs = Math.min(...picked.map((c) => c.schedule.start - c.schedule.earlyCheckinMinutes * MINUTE_MS));
+      const toMs = Math.max(...picked.map((c) => c.schedule.end + 6 * 3_600_000));
+      const { data, error } = await supabase
         .from("attendance_events")
         .select("event_type,source,occurred_at,created_at")
         .eq("organization_id", organizationId).eq("user_id", user.id)
-        .gte("occurred_at", from).lte("occurred_at", to);
-      if (eventsError) throw new Error(eventsError.message);
-      const { checkIn, checkOut } = pickEffectiveEvents((evs ?? []) as any, s);
-      const onLeave = leaves.some((l) => toDateKey(l.startDate) <= s.workDate && toDateKey(l.endDate) >= s.workDate);
-      const { data: holidayRows, error: holidayError } = await admin
-        .from("organization_holidays").select("holiday_period_id")
-        .eq("organization_id", organizationId).eq("holiday_date", s.workDate);
-      if (holidayError) throw new Error(holidayError.message);
-      const isOfficialHoliday = Boolean(holidayRows?.length);
+        .gte("occurred_at", new Date(fromMs).toISOString())
+        .lte("occurred_at", new Date(toMs).toISOString());
+      if (error) throw new Error(error.message);
+      allEvents = data ?? [];
+    }
+
+    const build = (c: Candidate | null) => {
+      if (!c) return null;
+      const s = c.schedule;
+      const lo = s.start - s.earlyCheckinMinutes * MINUTE_MS;
+      const hi = s.end + 6 * 3_600_000;
+      const evs = allEvents.filter((e) => {
+        const t = Date.parse(e.occurred_at);
+        return t >= lo && t <= hi;
+      });
+
+      const { checkIn, checkOut } = pickEffectiveEvents(evs as any, s);
+      const onLeave = leaves.some(
+        (l) => toDateKey(l.startDate) <= s.workDate && toDateKey(l.endDate) >= s.workDate,
+      );
+
+      const holidayRows = holidays.filter((h) => h.holiday_date === s.workDate);
+      const isOfficialHoliday = holidayRows.length > 0;
       let holidayWorkAllowed = false;
-      if (isOfficialHoliday && holidayRows?.length) {
-        const periodIds = holidayRows.map((h) => h.holiday_period_id as string | null);
-        if (periodIds.length && periodIds.every(Boolean)) {
-          const { data: allowed, error: allowedError } = await admin
-            .from("organization_holiday_assignments").select("id")
-            .eq("organization_id", organizationId).eq("user_id", user.id)
-            .in("holiday_period_id", [...new Set(periodIds as string[])]);
-          if (allowedError) throw new Error(allowedError.message);
-          holidayWorkAllowed = Boolean(allowed?.length);
+      if (isOfficialHoliday) {
+        const periodIds = holidayRows.map((h) => h.holiday_period_id);
+        if (periodIds.every(Boolean)) {
+          holidayWorkAllowed = periodIds.some((id) => allowedPeriods.has(id as string));
         }
       }
+
       const live = evaluateDay({
         schedule: s, checkIn, checkOut, now,
-        onApprovedLeave: onLeave, isHoliday: isOfficialHoliday && !holidayWorkAllowed, hasPendingCorrection: false, absenceConfirmed: false,
+        onApprovedLeave: onLeave,
+        isHoliday: isOfficialHoliday && !holidayWorkAllowed,
+        hasPendingCorrection: false,
+        absenceConfirmed: false,
       });
-      // Match the live lateness calculation used by the attendance history APIs.
-      // This is a display-only state; it does not create or persist an absence/deduction.
       if (
         live.status === "scheduled" && checkIn === null &&
         now > s.start + s.graceMinutes * MINUTE_MS && now <= s.end
@@ -98,15 +134,16 @@ export async function GET() {
       };
     };
 
-    const [curView, nextView, recentView] = await Promise.all([build(current), build(next), build(recent)]);
+    const curView = build(current);
+    const nextView = build(next);
+    const recentView = build(recent);
 
-        let blockedReason: string | null = null;
+    let blockedReason: string | null = null;
     if (!curView) blockedReason = todayIsHoliday ? "official_holiday" : "no_active_shift";
     else if (curView.isOfficialHoliday && !curView.holidayWorkAllowed) blockedReason = "official_holiday";
     else if (curView.onLeave) blockedReason = "on_leave";
     else if (curView.deviceOnly) blockedReason = "device_only";
     else if (!curView.locationActive) blockedReason = "location_inactive";
-    
 
     const GRACE_MS = CHECKOUT_GRACE_MINUTES * 60_000;
     let checkoutTarget: "current" | "recent" | null = null;

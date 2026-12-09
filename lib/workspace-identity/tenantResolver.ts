@@ -175,32 +175,52 @@ function deduplicateAccesses(
   );
 }
 
-async function getAuthenticatedUser(
-  client: SupabaseClient,
-): Promise<User> {
-  const {
-    data: { user },
-    error,
-  } = await client.auth.getUser();
+async function getAuthenticatedUser(client: SupabaseClient): Promise<User> {
+  const { data, error } = await client.auth.getClaims();
+  const claims = data?.claims;
 
-  if (error) {
+  if (error || !claims?.sub) {
     clearWorkspaceSession();
-
     throw new Error(
-      `Unable to verify the authenticated user: ${error.message}`,
+      `Unable to verify the authenticated user: ${error?.message ?? "no session"}`,
     );
   }
 
-  if (!user) {
-    clearWorkspaceSession();
-
-    throw new Error(
-      "An authenticated user is required to resolve the workspace.",
-    );
-  }
-
-  return user;
+  // الدالة تستخدم فقط id و app_metadata
+  return {
+    id: claims.sub,
+    app_metadata: (claims.app_metadata ?? {}) as Record<string, unknown>,
+    user_metadata: (claims.user_metadata ?? {}) as Record<string, unknown>,
+    email: claims.email as string | undefined,
+  } as unknown as User;
 }
+
+// async function getAuthenticatedUser(
+//   client: SupabaseClient,
+// ): Promise<User> {
+//   const {
+//     data: { user },
+//     error,
+//   } = await client.auth.getUser();
+
+//   if (error) {
+//     clearWorkspaceSession();
+
+//     throw new Error(
+//       `Unable to verify the authenticated user: ${error.message}`,
+//     );
+//   }
+
+//   if (!user) {
+//     clearWorkspaceSession();
+
+//     throw new Error(
+//       "An authenticated user is required to resolve the workspace.",
+//     );
+//   }
+
+//   return user;
+// }
 
 async function loadMembershipAccesses(
   client: SupabaseClient,

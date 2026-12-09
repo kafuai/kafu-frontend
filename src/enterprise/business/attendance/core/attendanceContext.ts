@@ -7,14 +7,15 @@ import type { Permission } from "@/lib/rbac/permissions";
 
 export async function getAttendanceContext(permission: Permission) {
   const supabase = await createSupabaseServerClient();
-  const {
-    data: { user },
-    error,
-  } = await supabase.auth.getUser();
 
-  if (error || !user) {
+  const { data, error } = await supabase.auth.getClaims();
+  const sub = data?.claims?.sub as string | undefined;
+
+  if (error || !sub) {
     return { error: NextResponse.json({ error: "Unauthorized" }, { status: 401 }) };
   }
+
+  const user = { id: sub, email: data?.claims?.email as string | undefined };
 
   const identity = await resolveWorkspaceIdentity(supabase);
   if (!identity?.organizationId) {

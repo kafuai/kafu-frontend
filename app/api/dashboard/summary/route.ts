@@ -26,12 +26,22 @@ function monthEnd(start: string): string {
 
 export async function GET() {
   try {
-    const supabase = await createSupabaseServerClient();
-    const { data: auth, error: authError } = await supabase.auth.getUser();
+   const supabase = await createSupabaseServerClient();
 
-    if (authError || !auth.user) {
+    const { data: claimsData, error: authError } = await supabase.auth.getClaims();
+    const userId = claimsData?.claims?.sub as string | undefined;
+
+    if (authError || !userId) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
+
+    const auth = {
+      user: {
+        id: userId,
+        user_metadata: claimsData?.claims?.user_metadata as Record<string, unknown> | undefined,
+        email: claimsData?.claims?.email as string | undefined,
+      },
+    };
 
     const identity = await resolveWorkspaceIdentity(supabase);
     if (!identity?.organizationId || identity.userId !== auth.user.id) {

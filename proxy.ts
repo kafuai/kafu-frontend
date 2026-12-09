@@ -85,147 +85,94 @@ type MembershipRow = {
     | null;
 };
 
-async function getOnboardingState(
-  supabase: ReturnType<typeof createServerClient>,
-  userId: string,
-): Promise<{
+type OrgRel = {
+  is_active: boolean | null;
+  assessment_completed: boolean | null;
+  onboarding_completed: boolean | null;
+};
+
+type MembershipState = {
+  role: string | null;
+  hasMembership: boolean;
+  isPlatformAdmin: boolean;
+  hasSuspendedOrganization: boolean;
   assessmentCompleted: boolean;
   onboardingCompleted: boolean;
-  role: string | null;
-} | null> {
-  const {
-    data: memberships,
-    error,
-  } = await supabase
-    .from("organization_memberships")
-    .select(`
-      organization_id,
-      role,
-      organizations (
-        id,
-        company_id,
-        assessment_completed,
-        onboarding_completed
-      )
-    `)
-    .eq("user_id", userId);
+};
 
-  if (error) {
-    console.error(
-      "Failed to load organization onboarding state:",
-      error,
-    );
-
-    return null;
-  }
-
-  const typedMemberships =
-    (memberships ?? []) as MembershipRow[];
-
-  if (typedMemberships.length === 0) {
-    return {
-      assessmentCompleted: false,
-      onboardingCompleted: false,
-      role: null,
-    };
-  }
-
-  let assessmentCompleted = false;
-  let onboardingCompleted = false;
-  let role: string | null = null;
-
-  typedMemberships.forEach((membership) => {
-    const organization =
-      Array.isArray(membership.organizations)
-        ? membership.organizations[0]
-        : membership.organizations;
-
-    if (membership.role?.toLowerCase() === "admin") {
-      role = "admin";
-    } else if (!role && membership.role) {
-      role = membership.role;
-    }
-
-    if (
-      organization?.assessment_completed === true
-    ) {
-      assessmentCompleted = true;
-    }
-
-    if (
-      organization?.onboarding_completed === true
-    ) {
-      onboardingCompleted = true;
-    }
-  });
-
-  return {
-    assessmentCompleted,
-    onboardingCompleted,
-    role,
-  };
-}
-
-/**
- * Organization suspension enforcement.
- *
- * Reads membership and organization status using
- * the authenticated server-side Supabase client.
- *
- * Fails closed if the status cannot be verified.
- */
-async function getOrganizationAccessState(
+// استعلام واحد يغطي: الدور + الإيقاف + الـ onboarding
+async function getMembershipState(
   supabase: ReturnType<typeof createServerClient>,
   userId: string,
-): Promise<{
-  hasMembership: boolean;
-  hasSuspendedOrganization: boolean;
-  isPlatformAdmin: boolean;
-} | null> {
+): Promise<MembershipState | null> {
   const { data, error } = await supabase
     .from("organization_memberships")
-    .select("role, organizations(is_active)")
+    .select(
+      "role, organizations(is_active, assessment_completed, onboarding_completed)",
+    )
     .eq("user_id", userId);
 
   if (error) {
-    console.error(
-      "Failed to verify organization status:",
-      error,
-    );
-
+    console.error("Failed to load membership state:", error);
     return null;
   }
 
-  const rows = (data ?? []) as Array<{
+  const rows = (data ?? []) as unknown as Array<{
     role: string | null;
-    organizations:
-      | { is_active: boolean | null }
-      | { is_active: boolean | null }[]
-      | null;
+    organizations: OrgRel | OrgRel[] | null;
   }>;
 
-  const isPlatformAdmin = rows.some(
-    (row) => row.role?.toLowerCase() === "admin",
-  );
+  let role: string | null = null;
+  let isPlatformAdmin = false;
+  let hasSuspendedOrganization = false;
+  let assessmentCompleted = false;
+  let onboardingCompleted = false;
 
-  // Fail closed if any linked organization is suspended.
-  // This prevents switching to a suspended tenant
-  // through an account with multiple memberships.
-  const hasSuspendedOrganization = rows.some((row) => {
-    const organization = Array.isArray(row.organizations)
+  for (const row of rows) {
+    const org = Array.isArray(row.organizations)
       ? row.organizations[0]
       : row.organizations;
 
-    return organization?.is_active !== true;
-  });
+    if (row.role?.toLowerCase() === "admin") {
+      role = "admin";
+      isPlatformAdmin = true;
+    } else if (!role && row.role) {
+      role = row.role;
+    }
+
+    if (org?.is_active !== true) hasSuspendedOrganization = true;
+    if (org?.assessment_completed === true) assessmentCompleted = true;
+    if (org?.onboarding_completed === true) onboardingCompleted = true;
+  }
 
   return {
+    role,
     hasMembership: rows.length > 0,
-    hasSuspendedOrganization,
     isPlatformAdmin,
+    hasSuspendedOrganization,
+    assessmentCompleted,
+    onboardingCompleted,
   };
 }
 
+// كاش قصير في الذاكرة: يُستخدم فقط لطلبات /api (اللي تحتاج فحص الإيقاف فقط)
+const STATE_TTL_MS = 30_000;
+const stateCache = new Map<string, { value: MembershipState; expires: number }>();
+
+async function getCachedMembershipState(
+  supabase: ReturnType<typeof createServerClient>,
+  userId: string,
+): Promise<MembershipState | null> {
+  const hit = stateCache.get(userId);
+  if (hit && hit.expires > Date.now()) return hit.value;
+
+  const value = await getMembershipState(supabase, userId);
+  if (value) {
+    if (stateCache.size > 5000) stateCache.clear();
+    stateCache.set(userId, { value, expires: Date.now() + STATE_TTL_MS });
+  }
+  return value;
+}
 function redirectToPath(
   request: NextRequest,
   pathname: string,
@@ -291,205 +238,76 @@ export async function proxy(
     },
   );
 
-  const {
-    data,
-  } = await supabase.auth.getUser();
+    // يتحقق من JWT محلياً بدون رحلة شبكة (مع asymmetric keys)، ويجدد التوكن عند الحاجة
+  const { data: claimsData } = await supabase.auth.getClaims();
+  const userId = (claimsData?.claims?.sub as string | undefined) ?? null;
 
-  const pathname =
-    request.nextUrl.pathname;
+  const pathname = request.nextUrl.pathname;
+  const isApi = pathname.startsWith("/api/");
 
-  const isProtectedRoute =
-    matchesRoute(
-      pathname,
-      protectedRoutes,
-    );
+  const isProtectedRoute = matchesRoute(pathname, protectedRoutes);
+  const isGuestRoute = matchesRoute(pathname, guestRoutes);
+  const isOnboardingRoute = matchesRoute(pathname, onboardingRoutes);
 
-  const isGuestRoute =
-    matchesRoute(
-      pathname,
-      guestRoutes,
-    );
-
-  const isOnboardingRoute =
-    matchesRoute(
-      pathname,
-      onboardingRoutes,
-    );
-
-  /*
-   * Organization suspension enforcement.
-   *
-   * Covers protected pages and every incoming
-   * Next.js API route.
-   *
-   * Users without memberships continue through
-   * the existing onboarding flow.
-   */
+  let state: MembershipState | null = null;
 
   if (
-    data.user &&
-    (
-      isProtectedRoute ||
-      pathname.startsWith("/api/")
-    ) &&
+    userId &&
+    (isProtectedRoute || isApi) &&
     pathname !== "/organization-suspended"
   ) {
-    const organizationAccess =
-      await getOrganizationAccessState(
-        supabase,
-        data.user.id,
-      );
+    state = isApi
+      ? await getCachedMembershipState(supabase, userId)
+      : await getMembershipState(supabase, userId);
 
-    if (organizationAccess === null) {
+    if (state === null) {
       return NextResponse.json(
-        {
-          error:
-            "Unable to verify organization access.",
-        },
+        { error: "Unable to verify organization access." },
         { status: 503 },
       );
     }
 
     if (
-      organizationAccess.hasMembership &&
-      !organizationAccess.isPlatformAdmin &&
-      organizationAccess.hasSuspendedOrganization
+      state.hasMembership &&
+      !state.isPlatformAdmin &&
+      state.hasSuspendedOrganization
     ) {
-      if (pathname.startsWith("/api/")) {
+      if (isApi) {
         return NextResponse.json(
-          {
-            error: "This organization is suspended.",
-          },
+          { error: "This organization is suspended." },
           { status: 403 },
         );
       }
-
-      return redirectToPath(
-        request,
-        "/organization-suspended",
-      );
+      return redirectToPath(request, "/organization-suspended");
     }
   }
 
-  /*
-   * Unauthenticated users cannot access protected routes.
-   */
-  if (
-    !data.user &&
-    isProtectedRoute
-  ) {
-    const loginUrl =
-      request.nextUrl.clone();
-
+  if (!userId && isProtectedRoute) {
+    const loginUrl = request.nextUrl.clone();
     loginUrl.pathname = "/login";
-
-    loginUrl.searchParams.set(
-      "next",
-      `${pathname}${request.nextUrl.search}`,
-    );
-
-    return NextResponse.redirect(
-      loginUrl,
-    );
+    loginUrl.searchParams.set("next", `${pathname}${request.nextUrl.search}`);
+    return NextResponse.redirect(loginUrl);
   }
 
-  /*
-   * Authenticated users should not access guest routes.
-   */
-  if (
-    data.user &&
-    isGuestRoute
-  ) {
-    return redirectToPath(
-      request,
-      "/employee-experience",
-    );
+  if (userId && isGuestRoute) {
+    return redirectToPath(request, "/employee-experience");
   }
 
-  /*
-   * Existing onboarding state.
-   */
-  if (
-    data.user &&
-    isProtectedRoute
-  ) {
-    const onboardingState =
-      await getOnboardingState(
-        supabase,
-        data.user.id,
-      );
+  if (userId && isProtectedRoute && state) {
+    const { assessmentCompleted, onboardingCompleted, role } = state;
 
-    if (onboardingState === null) {
-      return response;
+    if (!assessmentCompleted && pathname !== "/assessment") {
+      return redirectToPath(request, "/assessment");
     }
 
-    const {
-      assessmentCompleted,
-      onboardingCompleted,
-      role,
-    } = onboardingState;
-
-    /*
-     * STEP 1:
-     * Assessment is NOT completed.
-     */
-
-    if (
-      !assessmentCompleted &&
-      pathname !== "/assessment"
-    ) {
-      return redirectToPath(
-        request,
-        "/assessment",
-      );
+    if (assessmentCompleted && !onboardingCompleted && !isOnboardingRoute) {
+      return redirectToPath(request, "/discovery");
     }
 
-    /*
-     * STEP 2:
-     * Assessment completed, Discovery incomplete.
-     */
+    const routePermission = getRoutePermission(pathname);
 
-    if (
-      assessmentCompleted &&
-      !onboardingCompleted &&
-      !isOnboardingRoute
-    ) {
-      return redirectToPath(
-        request,
-        "/discovery",
-      );
-    }
-
-    /*
-     * STEP 3:
-     * Existing RBAC authorization.
-     */
-
-    const routePermission =
-      getRoutePermission(pathname);
-
-    if (
-      routePermission &&
-      !role
-    ) {
-      return redirectToPath(
-        request,
-        "/unauthorized",
-      );
-    }
-
-    if (
-      routePermission &&
-      role &&
-      !hasPermission(
-        role,
-        routePermission,
-      )
-    ) {
-      return redirectToPath(
-        request,
-        "/unauthorized",
-      );
+    if (routePermission && (!role || !hasPermission(role, routePermission))) {
+      return redirectToPath(request, "/unauthorized");
     }
   }
 

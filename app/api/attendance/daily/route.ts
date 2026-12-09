@@ -49,7 +49,7 @@ export async function GET(request: Request) {
     const assignments = (asg.data ?? []) as AssignmentRow[];
     const { shiftById, locById } = await hydrate(supabase, organizationId, assignments);
 
-    const leaves = (await new LeaveManager(supabase).list(organizationId)).filter((l) => l.status === "approved");
+    const leaves = await new LeaveManager(supabase).list(organizationId, undefined, { status: "approved" });
     const onLeave = (uid: string) =>
       leaves.some((l) => l.employeeId === uid && toDateKey(l.startDate) <= date && toDateKey(l.endDate) >= date);
 

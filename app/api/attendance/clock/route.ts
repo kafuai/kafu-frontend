@@ -203,13 +203,8 @@ export async function POST(request: Request) {
       }
 
       const act = active;
-      const leaves = await new LeaveManager(supabase).list(organizationId, user.id);
-      const onLeave = leaves.some(
-        (l) =>
-          l.status === "approved" &&
-          toDateKey(l.startDate) <= act.s.workDate &&
-          toDateKey(l.endDate) >= act.s.workDate,
-      );
+      const leaves = await new LeaveManager(supabase).list(organizationId, user.id, { status: "approved" });
+      const onLeave = leaves.some((l) => toDateKey(l.startDate) <= act.s.workDate && toDateKey(l.endDate) >= act.s.workDate);
       if (onLeave) return fail("on_leave", 409);
     } else {
       
