@@ -4,6 +4,7 @@ import { ChatMessage, SickFormState } from "./types";
 import { useAppCopy } from "./useAppCopy";
 import { CategoryIcon } from "./SharedUI";
 import SickLeaveForm from "./SickLeaveForm";
+import PermissionRequestForm from "./PermissionRequestForm";
 
 export default function ChatArea({
   isArabic,
@@ -14,6 +15,8 @@ export default function ChatArea({
   handleSubmit,
   setSickFormState,
   handleSickSuccess,
+  setPermissionFormState,
+  handlePermissionSuccess,
 }: {
   isArabic: boolean;
   messages: ChatMessage[];
@@ -23,6 +26,8 @@ export default function ChatArea({
   handleSubmit: (e: FormEvent<HTMLFormElement>) => void;
   setSickFormState: (id: string, state: SickFormState) => void;
   handleSickSuccess: (id: string, text: string) => void;
+  setPermissionFormState: (id: string, state: SickFormState) => void;
+  handlePermissionSuccess: (id: string, text: string) => void;
 }) {
   const { copy, categoryLabels } = useAppCopy(isArabic);
 
@@ -59,7 +64,7 @@ export default function ChatArea({
                   </div>
                 )}
 
-                <div className={`order-1 ${message.sickForm ? "w-full max-w-[85%] sm:max-w-[480px]" : "max-w-[85%] sm:max-w-[72%]"}`}>
+                <div className={`order-1 ${(message.sickForm || message.permissionForm) ? "w-full max-w-[85%] sm:max-w-[480px]" : "max-w-[85%] sm:max-w-[72%]"}`}>
                   <div
                     className={`rounded-[20px] px-4 py-3.5 text-sm leading-7 ${
                       isUser
@@ -80,6 +85,14 @@ export default function ChatArea({
                         state={message.sickForm}
                         onCancel={() => setSickFormState(message.id, "cancelled")}
                         onSuccess={(text) => handleSickSuccess(message.id, text)}
+                      />
+                    )}
+                    {message.permissionForm && (
+                      <PermissionRequestForm
+                        isArabic={isArabic}
+                        state={message.permissionForm}
+                        onCancel={() => setPermissionFormState(message.id, "cancelled")}
+                        onSuccess={(text) => handlePermissionSuccess(message.id, text)}
                       />
                     )}
                   </div>

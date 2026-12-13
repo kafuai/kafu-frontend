@@ -34,6 +34,8 @@ type RunItem = {
   housing_allowance: number | string;
   other_allowances: number | string;
   unpaid_leave_days: number | string;
+  // أيام الغياب المعتمدة من الحضور (تأتي من GET فقط، للعرض)
+  attendance_absence_days?: number | string;
   gosi_deduction: number | string;
   absence_deduction: number | string;
   attendance_deduction: number | string;
@@ -150,6 +152,7 @@ export default function PayrollRunsPage() {
         colOther: "بدلات أخرى",
         colGross: "الإجمالي",
         colUnpaid: "أيام الغياب",
+        colUnpaidEdit: "أيام الإجازة بدون راتب",
         colAbsence: "خصم الغياب",
         colAttendance: "خصم التأخير",
         colHolidayOvertimeHours: "أيام إضافي العطلة",
@@ -209,7 +212,8 @@ export default function PayrollRunsPage() {
         colHousing: "Housing",
         colOther: "Other allow.",
         colGross: "Gross",
-        colUnpaid: "Unpaid days",
+        colUnpaid: "Absence days",
+        colUnpaidEdit: "Unpaid leave days",
         colAbsence: "Absence ded.",
         colAttendance: "Late ded.",
         colHolidayOvertimeHours: "Holiday OT days",
@@ -241,6 +245,10 @@ export default function PayrollRunsPage() {
 
   const statusLabel = (status: string) => (status === "draft" ? copy.statusDraft : status);
 
+  // إجمالي أيام الغياب = إجازة بدون راتب + غياب معتمد من الحضور
+  const absenceDaysOf = (item: RunItem) =>
+    num(item.unpaid_leave_days) + num(item.attendance_absence_days);
+
   async function readJson(response: Response) {
     return response.json().catch(() => ({}));
   }
@@ -253,6 +261,17 @@ export default function PayrollRunsPage() {
 
     setRun(payload.run as Run);
     setItems((payload.items ?? []) as RunItem[]);
+  }
+
+  // الـ POST ما يرجّع أيام الغياب، فنعيد الجلب من GET بعد الإنشاء.
+  // إذا فشل الجلب نكتفي ببيانات الـ POST.
+  async function showCreatedRun(payload: { run: Run; items?: RunItem[] }) {
+    try {
+      await loadRun(payload.run.id);
+    } catch {
+      setRun(payload.run);
+      setItems((payload.items ?? []) as RunItem[]);
+    }
   }
 
   async function handleCreate() {
@@ -282,8 +301,7 @@ export default function PayrollRunsPage() {
         throw new Error(payload.error ?? copy.createError);
       }
 
-      setRun(payload.run as Run);
-      setItems((payload.items ?? []) as RunItem[]);
+      await showCreatedRun(payload);
       setNotice(copy.created);
     } catch (err) {
       setError(err instanceof Error ? err.message : copy.createError);
@@ -324,8 +342,7 @@ export default function PayrollRunsPage() {
         throw new Error(createPayload.error ?? copy.createError);
       }
 
-      setRun(createPayload.run as Run);
-      setItems((createPayload.items ?? []) as RunItem[]);
+      await showCreatedRun(createPayload);
       setNotice(copy.recreateSuccess);
     } catch (err) {
       setError(err instanceof Error ? err.message : copy.createError);
@@ -362,7 +379,7 @@ export default function PayrollRunsPage() {
     if (!items.length) return;
     const headers = isArabic
       ? ["الرقم الوظيفي", "الموظف", "الراتب الأساسي", "بدل السكن", "بدلات أخرى", "أيام الغياب", "خصم الغياب", "خصم التأخير", "إضافي العطلة", "أيام إضافي العطلة", "التأمينات", "خصومات أخرى", "الصافي"]
-      : ["Employee No", "Name", "Basic", "Housing", "Other Allowances", "Unpaid Days", "Absence Ded", "Late Ded", "Holiday Overtime", "Holiday Overtime Days", "GOSI", "Other Ded", "Net Salary"];
+      : ["Employee No", "Name", "Basic", "Housing", "Other Allowances", "Absence Days", "Absence Ded", "Late Ded", "Holiday Overtime", "Holiday Overtime Days", "GOSI", "Other Ded", "Net Salary"];
 
     const csvRows = items.map(item => [
       item.employee_number || "—",
@@ -370,7 +387,7 @@ export default function PayrollRunsPage() {
       num(item.basic_salary),
       num(item.housing_allowance),
       num(item.other_allowances),
-      num(item.unpaid_leave_days),
+      absenceDaysOf(item),
       num(item.absence_deduction),
       num(item.attendance_deduction),
       num(item.holiday_overtime_amount),
@@ -429,6 +446,7 @@ export default function PayrollRunsPage() {
       const payload = await readJson(response);
       if (!response.ok) throw new Error(payload.error ?? copy.createError);
 
+      // payload.item ما فيه attendance_absence_days، فتبقى القيمة القديمة بعد الدمج
       setItems(prevItems => prevItems.map(it => it.id === editingItem.id ? { ...it, ...payload.item } : it));
       setEditingItem(null);
     } catch (err) {
@@ -438,7 +456,6 @@ export default function PayrollRunsPage() {
     }
   }
 
-  // ✅ تم تحديث الحسابات لتشمل الخصم الجديد
   const totals = useMemo(() => {
     const sum = items.reduce(
       (acc, item) => {
@@ -448,7 +465,7 @@ export default function PayrollRunsPage() {
           housing: acc.housing + num(item.housing_allowance),
           other: acc.other + num(item.other_allowances),
           gross: acc.gross + gross + num(item.holiday_overtime_amount),
-          unpaid: acc.unpaid + num(item.unpaid_leave_days),
+          unpaid: acc.unpaid + num(item.unpaid_leave_days) + num(item.attendance_absence_days),
           absence: acc.absence + num(item.absence_deduction),
           attendance: acc.attendance + num(item.attendance_deduction),
           gosi: acc.gosi + num(item.gosi_deduction),
@@ -474,7 +491,6 @@ export default function PayrollRunsPage() {
     };
   }, [items]);
 
-  // ✅ إضافة عنوان "خصم التأخير"
   const headings = [
     copy.colNumber,
     copy.colName,
@@ -698,13 +714,31 @@ export default function PayrollRunsPage() {
                   <tbody className="divide-y divide-[var(--border-default)]">
                     {items.map((item) => {
                       const gross = num(item.basic_salary) + num(item.housing_allowance) + num(item.other_allowances);
-                      const unpaid = num(item.unpaid_leave_days);
+                      const attendanceAbsenceDays = num(item.attendance_absence_days);
                       const isEditing = editingItem?.id === item.id;
 
+                      // خصم الغياب المحفوظ = خصم الإجازة بدون راتب + خصم الغياب من الحضور.
+                      // نستخرج جزء الحضور من القيمة المحفوظة عشان ما يضيع أثناء التعديل المباشر.
+                      const savedGross = gross;
+                      const savedUnpaidAmount = round2(
+                        (savedGross / 30) * Math.min(Math.max(0, Math.floor(num(item.unpaid_leave_days))), 30),
+                      );
+                      const attendanceAbsenceAmount = Math.max(
+                        0,
+                        round2(num(item.absence_deduction) - savedUnpaidAmount),
+                      );
+
                       const liveGross = num(item.basic_salary) + num(item.housing_allowance) + num(itemForm.other_allowances);
-                      const liveAbsence = round2((liveGross / 30) * num(itemForm.unpaid_leave_days));
-                      // ✅ تحديث الحسبة التلقائية لكي تأخذ بالاعتبار التأخير
-                      const liveNet = round2(liveGross - liveAbsence - num(item.attendance_deduction) - num(item.gosi_deduction) - num(itemForm.other_deductions) + num(item.holiday_overtime_amount));
+                      const liveUnpaidAmount = round2(
+                        (liveGross / 30) * Math.min(Math.max(0, Math.floor(num(itemForm.unpaid_leave_days))), 30),
+                      );
+                      const liveAbsence = round2(liveUnpaidAmount + attendanceAbsenceAmount);
+                      const liveNet = round2(
+                        liveGross - liveAbsence - num(item.attendance_deduction) - num(item.gosi_deduction) - num(itemForm.other_deductions) + num(item.holiday_overtime_amount),
+                      );
+
+                      const liveAbsenceDays = num(itemForm.unpaid_leave_days) + attendanceAbsenceDays;
+                      const rowAbsenceDays = absenceDaysOf(item);
 
                       return (
                         <Fragment key={item.id}>
@@ -742,11 +776,11 @@ export default function PayrollRunsPage() {
                             <td className="px-4 py-3.5">
                               {isEditing ? (
                                 <span className="inline-flex rounded-full bg-rose-100 px-2.5 py-1 text-[11px] font-black text-rose-800">
-                                  {itemForm.unpaid_leave_days}
+                                  {liveAbsenceDays}
                                 </span>
-                              ) : unpaid > 0 ? (
+                              ) : rowAbsenceDays > 0 ? (
                                 <span className="inline-flex rounded-full bg-amber-100 px-2.5 py-1 text-[11px] font-black text-amber-800">
-                                  {unpaid}
+                                  {rowAbsenceDays}
                                 </span>
                               ) : (
                                 <span className="font-bold text-[var(--text-muted)]">0</span>
@@ -756,7 +790,6 @@ export default function PayrollRunsPage() {
                               {isEditing ? formatMoney(liveAbsence) : formatMoney(num(item.absence_deduction))}
                             </td>
 
-                            {/* ✅ العمود الجديد الخاص بخصم التأخير */}
                             <td className="whitespace-nowrap px-4 py-3.5 font-bold text-rose-600">
                               {formatMoney(num(item.attendance_deduction))}
                             </td>
@@ -801,7 +834,7 @@ export default function PayrollRunsPage() {
                                       <input type="number" min="0" step="1" dir="ltr" className={editInputCls} value={itemForm.other_allowances} onChange={(e) => setItemForm({ ...itemForm, other_allowances: Number(e.target.value) })} onClick={(e) => e.stopPropagation()} />
                                     </label>
                                     <label className="block text-xs font-black text-[var(--text-secondary)]">
-                                      {copy.colUnpaid}
+                                      {copy.colUnpaidEdit}
                                       <input type="number" min="0" step="1" dir="ltr" className={editInputCls} value={itemForm.unpaid_leave_days} onChange={(e) => setItemForm({ ...itemForm, unpaid_leave_days: Number(e.target.value) })} onClick={(e) => e.stopPropagation()} />
                                     </label>
                                     <label className="block text-xs font-black text-[var(--text-secondary)]">
@@ -844,6 +877,7 @@ export default function PayrollRunsPage() {
                       <td className="px-4 py-3.5">{totals.unpaid}</td>
                       <td className="whitespace-nowrap px-4 py-3.5 text-rose-600">{formatMoney(totals.absence)}</td>
                       <td className="whitespace-nowrap px-4 py-3.5 text-rose-600">{formatMoney(totals.attendance)}</td>
+                      <td className="px-4 py-3.5" colSpan={2} />
                       <td className="whitespace-nowrap px-4 py-3.5 text-rose-600">{formatMoney(totals.gosi)}</td>
                       <td className="whitespace-nowrap px-4 py-3.5 text-rose-600">{formatMoney(totals.otherDed)}</td>
                       <td className="whitespace-nowrap px-4 py-3.5 text-emerald-700">{formatMoney(totals.net)}</td>

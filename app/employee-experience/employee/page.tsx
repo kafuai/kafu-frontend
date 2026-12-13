@@ -71,6 +71,10 @@ export default function EmployeeExperiencePage() {
     requestType: RequestType;
   } {
     const value = message.toLowerCase();
+        if (value.includes("استئذان") || value.includes("استأذن") || value.includes("permission"))
+    {
+      return { category: "permission", requestType: "request" };
+    }
     if (
       value.includes("إجاز") || value.includes("اجاز") || value.includes("leave") ||
       value.includes("vacation") || value.includes("عطلة")
@@ -158,6 +162,28 @@ export default function EmployeeExperiencePage() {
     await loadMyRequests();
   }
 
+  function setPermissionFormState(messageId: string, state: SickFormState) {
+    setMessages((current) =>
+      current.map((m) => (m.id === messageId ? { ...m, permissionForm: state } : m))
+    );
+  }
+
+  async function handlePermissionSuccess(messageId: string, text: string) {
+    setPermissionFormState(messageId, "submitted");
+    setMessages((c) => [
+      ...c,
+      {
+        id: `assistant-${Date.now()}`,
+        type: "assistant",
+        content: text,
+        category: "permission",
+        requestType: "request",
+        time: getTime(),
+      },
+    ]);
+    await loadMyRequests();
+  }
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const message = input.trim();
@@ -202,6 +228,7 @@ export default function EmployeeExperiencePage() {
         requestType: realRequestType,
         time: getTime(),
         sickForm: payload.data?.nextAction === "sick_leave_form" ? "open" : undefined,
+        permissionForm: payload.data?.nextAction === "permission_form" ? "open" : undefined,
       };
 
       setMessages((current) => [...current, assistantMessage]);
@@ -248,6 +275,8 @@ export default function EmployeeExperiencePage() {
             handleSubmit={handleSubmit}
             setSickFormState={setSickFormState}
             handleSickSuccess={handleSickSuccess}
+            setPermissionFormState={setPermissionFormState}
+            handlePermissionSuccess={handlePermissionSuccess}
           />
 
           <Sidebar

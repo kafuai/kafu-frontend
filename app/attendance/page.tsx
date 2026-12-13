@@ -78,7 +78,7 @@ export default function AttendancePage() {
         noRecords: "لا توجد سجلات في هذا الشهر.", futureMonth: "لا توجد سجلات لشهر مستقبلي.",
         runningLate: "تأخير جارٍ: لم تسجّل حضورك بعد",
         dedTitle: "خصوماتي", dedEmpty: "لا توجد خصومات في هذا الشهر.", awaiting: "بانتظار تحديد المبلغ",
-        incident: { late: "تأخير", early_leave: "انصراف مبكر", absence: "غياب" } as Record<string, string>,
+        incident: { late: "تأخير", early_leave: "انصراف مبكر", absence: "غياب", permission: "الاستئذان" } as Record<string, string>,
         minShort: "د",
         fixesTitle: "طلبات التصحيح", fixesEmpty: "لم تقدّم أي طلب تصحيح.", cancelReq: "إلغاء الطلب",
         modalTitle: "تقديم طلب تصحيح", modalText: "عبّئ بيانات الطلب. سيصل إلى الموارد البشرية للمراجعة، ولن يتغير سجلّك الأصلي.",
@@ -94,7 +94,7 @@ export default function AttendancePage() {
         } as Record<string, string>,
         types: {
           missed_check_in: "نسيت تسجيل الحضور", missed_check_out: "نسيت تسجيل الانصراف", time_change: "تعديل وقت",
-          dispute_late: "اعتراض على التأخير", dispute_absence: "اعتراض على الغياب", excuse: "تسجيل عذر",
+          dispute_late: "اعتراض على التأخير", dispute_absence: "اعتراض على الغياب", excuse: "تسجيل عذر", 
         } as Record<string, string>,
         loadingTitle: "جارٍ تحميل حضورك", loadingText: "يتم جلب دوام اليوم وسجلّك.",
         errorTitle: "تعذر تحميل البيانات", retry: "إعادة المحاولة",
@@ -136,7 +136,7 @@ export default function AttendancePage() {
         noRecords: "No records this month.", futureMonth: "No records for a future month.",
         runningLate: "Running lateness: you have not checked in yet",
         dedTitle: "My deductions", dedEmpty: "No deductions this month.", awaiting: "Amount pending",
-        incident: { late: "Late", early_leave: "Early leave", absence: "Absence" } as Record<string, string>,
+        incident: { late: "Late", early_leave: "Early leave", absence: "Absence", permission: "Permission" } as Record<string, string>,
         minShort: "min",
         fixesTitle: "Correction requests", fixesEmpty: "You have not submitted any correction request.", cancelReq: "Cancel request",
         modalTitle: "Submit a correction request", modalText: "Fill in the request details. It goes to the owner for review and your original record stays unchanged.",
@@ -313,10 +313,11 @@ export default function AttendancePage() {
     const cur = today?.current;
     // تأكيد الانصراف المبكر يخص الوردية الجارية فقط. بعد نهاية الوردية يُسجَّل الانصراف مباشرة.
     if (today?.checkoutTarget === "current" && cur) {
-      const endMs = new Date(cur.end).getTime();
+      const endIso = cur.expectedEnd ?? cur.end;
+      const endMs = new Date(endIso).getTime();
       if (Date.now() < endMs) {
         setConfirmOut({
-          end: fmtTime(cur.end, cur.timezone, isArabic),
+          end: fmtTime(endIso, cur.timezone, isArabic),
           mins: Math.max(1, Math.ceil((endMs - Date.now()) / 60_000)),
         });
         return;
@@ -408,11 +409,6 @@ function hasApprovedDeduction(date: string) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [records, proposals, isArabic]);
 
-  // const clockTz = view?.timezone ?? "Asia/Riyadh";
-  // const nowText = new Intl.DateTimeFormat(isArabic ? "ar-SA-u-nu-latn" : "en-US", {
-  //   hour: "2-digit", minute: "2-digit", second: "2-digit", timeZone: clockTz,
-  // }).format(new Date(nowMs));
-
   const recordHeadings = [
     copy.colDate, copy.colShift, copy.colStatus, copy.colIn, copy.colOut,
     copy.colLate, copy.colEarly, copy.colWorked, copy.colDed, copy.colAction,
@@ -457,11 +453,6 @@ function hasApprovedDeduction(date: string) {
                 ))}
               </div>
             </div>
-
-            {/* <div className="rounded-2xl border border-[var(--border-default)] bg-[var(--surface-muted)] px-6 py-5 text-center">
-              <p className="text-[11px] font-black text-[var(--text-muted)]">{copy.nowLabel}</p>
-              <p dir="ltr" className="mt-2 text-3xl font-black tracking-tight text-[var(--brand-primary)]">{nowText}</p>
-            </div> */}
           </div>
         </section>
 
@@ -513,7 +504,9 @@ function hasApprovedDeduction(date: string) {
                         <p className="text-xs font-black text-[var(--text-muted)]">{copy.shift}</p>
                         <p className="mt-2 font-black">{view.shiftName}</p>
                         <p dir="ltr" className="mt-1 text-xs font-bold text-[var(--text-secondary)]">
-                          {fmtTime(view.start, view.timezone, isArabic)} → {fmtTime(view.end, view.timezone, isArabic)}
+                          {view.flexible
+                          ? `${fmtTime(view.start, view.timezone, isArabic)} – ${fmtTime(view.flexLatestStart, view.timezone, isArabic)}`
+                          : `${fmtTime(view.start, view.timezone, isArabic)} → ${fmtTime(view.end, view.timezone, isArabic)}`}
                         </p>
                       </div>
                       <div className="rounded-2xl border border-[var(--border-default)] bg-[var(--surface-muted)] p-4">

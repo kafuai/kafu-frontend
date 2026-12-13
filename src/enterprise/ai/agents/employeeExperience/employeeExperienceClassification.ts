@@ -5,7 +5,8 @@ export type EmployeeRequestCategory =
   | "employment_letter"
   | "employee_inquiry"
   | "data_update"
-  | "general";
+  | "general"
+  | "permission"
 
 export type EmployeeRequestKind = "inquiry" | "request";
 

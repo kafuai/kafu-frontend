@@ -47,6 +47,11 @@ type RequestItem = {
     effectStatus: string;
     steps: Step[];
   } | null;
+    permission?: {
+    permissionDate: string; startTime: string; endTime: string;
+    deduction: { type: string; hours: number | null; leave_days: number; salary_days: number; salary_amount: number } | null;
+    kind: string;
+  } | null;
 };
 
 const labels: Record<string, { ar: string; en: string }> = {
@@ -55,6 +60,7 @@ const labels: Record<string, { ar: string; en: string }> = {
   employment_letter: { ar: "خطاب تعريف", en: "Employment letter" },
   inquiry: { ar: "استفسار", en: "Inquiry" },
   data_update: { ar: "تحديث بيانات", en: "Data update" },
+  permission: { ar: "استئذان", en: "Permission" },
 };
 
 const ghostBtn =
@@ -394,6 +400,28 @@ export default function MyRequestsPage() {
                             <p className={labelCls}>{ar ? "تاريخ الحضور" : "Work date"}</p>
                             <p className="mt-0.5 text-sm font-extrabold">{selected.workDate}</p>
                           </div>
+                        </div>
+                      )}
+
+                      {selected.permission && (
+                        <div className="mt-4 border-t border-[var(--border-default)] pt-4">
+                          <p className={labelCls}>
+                            {selected.permission.kind === "late_arrival"
+                            ? (ar ? "حضور متأخر" : "Late arrival")
+                            : selected.permission.kind === "early_leave"
+                              ? (ar ? "انصراف مبكر" : "Early leave")
+                              : (ar ? "موعد الاستئذان" : "Permission time")}
+                          </p>
+                          <p className="mt-0.5 text-sm font-extrabold" dir="ltr">
+                            {selected.permission.permissionDate} · {selected.permission.startTime} — {selected.permission.endTime}
+                          </p>
+                          {selected.permission.deduction && (
+                            <p className="mt-3 text-sm font-bold text-[var(--text-secondary)]">
+                              {ar
+                                ? `الخصم: ${selected.permission.deduction.leave_days} يوم من الإجازة السنوية، و${selected.permission.deduction.salary_days} يوم من الراتب (${selected.permission.deduction.salary_amount} ر.س)`
+                                : `Deduction: ${selected.permission.deduction.leave_days} day(s) from annual leave, ${selected.permission.deduction.salary_days} day(s) from salary (SAR ${selected.permission.deduction.salary_amount})`}
+                            </p>
+                          )}
                         </div>
                       )}
 

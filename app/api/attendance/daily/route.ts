@@ -4,12 +4,14 @@ import { createSupabaseAdminClient } from "@/lib/supabase-auth/admin";
 import { PERMISSIONS } from "@/lib/rbac/permissions";
 import { getAttendanceContext } from "@/src/enterprise/business/attendance/core/attendanceContext";
 import { addDays, isDateKey } from "@/src/enterprise/business/attendance/utils/time";
-import { buildSchedule, type AssignmentRow } from "@/src/enterprise/business/attendance/utils/schedule";
+import { buildSchedule, lateAnchor, type AssignmentRow } from "@/src/enterprise/business/attendance/utils/schedule";
 import { hydrate } from "@/src/enterprise/business/attendance/core/shiftResolver";
 import {
-  evaluateDay, pickEffectiveEvents, type EventLite,
+  evaluateDay, pickEffectiveEvents, authorizedOverlap, type EventLite,
 } from "@/src/enterprise/business/attendance/core/attendanceEvaluator";
+import { loadAuthorizedPermissions } from "@/src/enterprise/business/attendance/core/permissionWindows";
 import { LeaveManager, toDateKey } from "@/src/enterprise/business/leave";
+
 
 const MIN = 60_000;
 
@@ -71,7 +73,8 @@ export async function GET(request: Request) {
       dayId: string | null;
     };
     const rows = new Map<string, Row>();
-
+    const authMap = await loadAuthorizedPermissions(createSupabaseAdminClient(), organizationId, null, date, date);
+    
     for (const a of assignments) {
       const shift = shiftById.get(a.shift_id);
       if (!shift) continue;
@@ -81,6 +84,7 @@ export async function GET(request: Request) {
 
       const { checkIn, checkOut } = pickEffectiveEvents(eventsByUser.get(a.user_id) ?? [], s);
       const st = stored.get(a.user_id);
+      const auth = authMap.get(`${a.user_id}|${date}`);
 
       const ev = evaluateDay({
         schedule: s, checkIn, checkOut, now,
@@ -88,6 +92,7 @@ export async function GET(request: Request) {
         isHoliday,
         hasPendingCorrection: pendingCorr.has(a.user_id),
         absenceConfirmed: st?.status === "absent_confirmed",
+        authorized: auth,
       });
 
       let status: string = ev.status;
@@ -96,9 +101,10 @@ export async function GET(request: Request) {
 
       if (status === "scheduled" && checkIn === null) {
         status = "not_yet";
-        // تأخير جارٍ (عرض فقط، لا يُنشئ خصمًا)
-        if (now > s.start + s.graceMinutes * MIN && now <= s.end) {
-          late = Math.floor((now - s.start) / MIN);
+        const anchor = lateAnchor(s);
+        const raw = now - anchor - authorizedOverlap(auth, anchor, now);
+        if (now <= s.end && raw > s.graceMinutes * MIN) {
+          late = Math.floor(raw / MIN);
           running = true;
         }
       }

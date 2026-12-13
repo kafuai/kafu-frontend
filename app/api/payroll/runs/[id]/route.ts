@@ -78,18 +78,38 @@ export async function GET(_request: Request, context: RouteContext) {
       }
     }
 
-    return NextResponse.json({
-      run,
-      items: (items ?? []).map((item) => ({
-        ...item,
-        ...(employeeById.get(item.employee_id as string) ?? {}),
-      })),
-    });
+    // عدد أيام الغياب المعتمدة من الحضور لكل بند (كل مقترح غياب = يوم)
+    const { data: absenceApps, error: absenceAppsError } = await supabase
+      .from("attendance_deduction_applications")
+      .select("payroll_run_item_id, attendance_deduction_proposals!inner(incident_type)")
+      .eq("organization_id", identity.organizationId)
+      .eq("payroll_run_id", id)
+      .eq("attendance_deduction_proposals.incident_type", "absence");
+
+    if (absenceAppsError) {
+      return NextResponse.json({ error: "Failed to load absence days" }, { status: 500 });
+    }
+
+    const absenceDaysByItem = new Map<string, number>();
+    for (const row of absenceApps ?? []) {
+      const key = row.payroll_run_item_id as string;
+      absenceDaysByItem.set(key, (absenceDaysByItem.get(key) ?? 0) + 1);
+    }
+
+   return NextResponse.json({
+    run,
+    items: (items ?? []).map((item) => ({
+      ...item,
+      attendance_absence_days: absenceDaysByItem.get(item.id as string) ?? 0,
+      ...(employeeById.get(item.employee_id as string) ?? {}),
+    })),
+  });
   } catch (error) {
     return NextResponse.json({ error: "Failed to load payroll run" }, { status: 500 });
   }
 }
 
+/** PATCH /api/payroll/runs/:id -> Approve or Edit Items */
 /** PATCH /api/payroll/runs/:id -> Approve or Edit Items */
 export async function PATCH(request: Request, context: RouteContext) {
   try {
@@ -97,11 +117,8 @@ export async function PATCH(request: Request, context: RouteContext) {
     if (!isUuid(id)) return NextResponse.json({ error: "Invalid run ID" }, { status: 400 });
 
     const supabase = await createSupabaseServerClient();
-
-    const { data: claimsData, error: authError } = await supabase.auth.getClaims();
-    const userId = claimsData?.claims?.sub as string | undefined;
-    if (authError || !userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    const user = { id: userId };
+    const { data: { user }, error: authError } = await supabase.auth.getUser();
+    if (authError || !user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
     const identity = await resolveWorkspaceIdentity(supabase);
     if (!identity?.organizationId) return NextResponse.json({ error: "Workspace not found" }, { status: 403 });
@@ -111,7 +128,8 @@ export async function PATCH(request: Request, context: RouteContext) {
     }
 
     const body = await request.json().catch(() => ({}));
-    
+
+    /* ------------------------------ Approve ------------------------------ */
     if (body.status === "approved") {
       const { data, error } = await supabase
         .from("payroll_runs")
@@ -126,11 +144,14 @@ export async function PATCH(request: Request, context: RouteContext) {
       return NextResponse.json({ success: true, run: data });
     }
 
-        if (body.action === "update_item" && body.itemId && body.data) {
+    /* ---------------------------- Update item ---------------------------- */
+    if (body.action === "update_item" && body.itemId && body.data) {
       const num = (v: unknown) => {
         const x = Number(v);
         return Number.isFinite(x) && x >= 0 ? x : null;
       };
+      const round2 = (x: number) => Math.round((x + Number.EPSILON) * 100) / 100;
+
       const otherAllowances = num(body.data.other_allowances);
       const otherDeductions = num(body.data.other_deductions);
       const unpaidDays = num(body.data.unpaid_leave_days);
@@ -168,6 +189,25 @@ export async function PATCH(request: Request, context: RouteContext) {
         .eq("organization_id", identity.organizationId)
         .maybeSingle();
 
+      // خصومات الغياب المعتمدة من الحضور والمربوطة بهذا البند.
+      // هذي تنحفظ في absence_deduction فوق خصم الإجازة بدون راتب، فلازم ما نمسحها عند التعديل.
+      const { data: absenceApps, error: absenceAppsError } = await supabase
+        .from("attendance_deduction_applications")
+        .select("amount, attendance_deduction_proposals!inner(incident_type)")
+        .eq("organization_id", identity.organizationId)
+        .eq("payroll_run_item_id", body.itemId)
+        .eq("attendance_deduction_proposals.incident_type", "absence");
+
+      if (absenceAppsError) {
+        console.error("Attendance absence applications load failed:", absenceAppsError);
+        return NextResponse.json({ error: "Failed to update item." }, { status: 500 });
+      }
+
+      const attendanceAbsence = round2(
+        (absenceApps ?? []).reduce((sum, row) => sum + Number(row.amount ?? 0), 0),
+      );
+
+      // attendance_deduction المحفوظ يحتوي التأخير والانصراف المبكر فقط (الغياب مفصول عنه)
       const calc = calculatePayrollItem({
         basic_salary: Number(existingItem.basic_salary),
         housing_allowance: Number(existingItem.housing_allowance),
@@ -178,7 +218,14 @@ export async function PATCH(request: Request, context: RouteContext) {
         attendance_deduction: Number(existingItem.attendance_deduction ?? 0),
       });
 
-      if (calc.net_salary < 0) {
+      const holidayOvertime = Number(existingItem.holiday_overtime_amount ?? 0);
+
+      // absence_deduction = خصم الإجازة بدون راتب + خصم الغياب من الحضور
+      const absenceTotal = round2(calc.absence_deduction + attendanceAbsence);
+      // calc.net_salary ما يشمل خصم الغياب من الحضور ولا الإضافي، فنعدّلهم يدويًا
+      const netSalary = round2(calc.net_salary - attendanceAbsence + holidayOvertime);
+
+      if (netSalary < 0) {
         return NextResponse.json({ error: "Net salary cannot be negative." }, { status: 400 });
       }
 
@@ -188,9 +235,9 @@ export async function PATCH(request: Request, context: RouteContext) {
           other_allowances: calc.other_allowances,
           other_deductions: calc.other_deductions,
           unpaid_leave_days: calc.unpaid_leave_days,
-          absence_deduction: calc.absence_deduction,
+          absence_deduction: absenceTotal,
           gosi_deduction: calc.gosi_deduction,
-          net_salary: Math.round((calc.net_salary + Number(existingItem.holiday_overtime_amount ?? 0) + Number.EPSILON) * 100) / 100,
+          net_salary: netSalary,
         })
         .eq("id", body.itemId)
         .eq("organization_id", identity.organizationId)

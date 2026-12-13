@@ -3,11 +3,13 @@ import { NextResponse } from "next/server";
 import { PERMISSIONS } from "@/lib/rbac/permissions";
 import { getAttendanceContext } from "@/src/enterprise/business/attendance/core/attendanceContext";
 import { addDays, dateKeyInTz, dateRange, isDateKey } from "@/src/enterprise/business/attendance/utils/time";
-import { buildSchedule, DEFAULT_TZ, type AssignmentRow } from "@/src/enterprise/business/attendance/utils/schedule";
+import { buildSchedule, DEFAULT_TZ, lateAnchor, type AssignmentRow } from "@/src/enterprise/business/attendance/utils/schedule";
 import { hydrate } from "@/src/enterprise/business/attendance/core/shiftResolver";
 import {
-  evaluateDay, pickEffectiveEvents, type EventLite,
+  evaluateDay, pickEffectiveEvents, authorizedOverlap, type EventLite,
 } from "@/src/enterprise/business/attendance/core/attendanceEvaluator";
+import { createSupabaseAdminClient } from "@/lib/supabase-auth/admin";
+import { loadAuthorizedPermissions } from "@/src/enterprise/business/attendance/core/permissionWindows";
 import { LeaveManager, toDateKey } from "@/src/enterprise/business/leave";
 
 const MIN = 60_000;
@@ -68,7 +70,7 @@ export async function GET(request: Request) {
     const assignments = (asg.data ?? []) as AssignmentRow[];
     const { shiftById, locById } = await hydrate(supabase, organizationId, assignments);
 
-    const leaves = await new LeaveManager(supabase).list(organizationId, undefined, { status: "approved" });
+    const leaves = (leavesAll as any[]).filter((l) => l.status === "approved");
     const onLeave = (d: string) =>
       leaves.some((l) => toDateKey(l.startDate) <= d && toDateKey(l.endDate) >= d);
 
@@ -76,6 +78,7 @@ export async function GET(request: Request) {
     const pendingCorr = new Set((corr.data ?? []).map((c) => c.work_date as string));
     const storedByDate = new Map((stored.data ?? []).map((d) => [d.work_date as string, d]));
     const events = (evs.data ?? []) as EventLite[];
+    const authMap = await loadAuthorizedPermissions(createSupabaseAdminClient(), organizationId, [user.id], from, to);
 
     const rows: any[] = [];
 
@@ -90,6 +93,7 @@ export async function GET(request: Request) {
 
         const { checkIn, checkOut } = pickEffectiveEvents(events, s);
         const st = storedByDate.get(d);
+        const auth = authMap.get(`${user.id}|${d}`);
 
         const ev = evaluateDay({
           schedule: s, checkIn, checkOut, now,
@@ -97,6 +101,7 @@ export async function GET(request: Request) {
           isHoliday: holidays.has(d),
           hasPendingCorrection: pendingCorr.has(d),
           absenceConfirmed: st?.status === "absent_confirmed",
+          authorized: auth,
         });
 
         let status: string = ev.status;
@@ -105,8 +110,10 @@ export async function GET(request: Request) {
 
         if (status === "scheduled" && checkIn === null) {
           status = "not_yet";
-          if (now > s.start + s.graceMinutes * MIN && now <= s.end) {
-            late = Math.floor((now - s.start) / MIN);
+          const anchor = lateAnchor(s);
+          const raw = now - anchor - authorizedOverlap(auth, anchor, now);
+          if (now <= s.end && raw > s.graceMinutes * MIN) {
+            late = Math.floor(raw / MIN);
             running = true;
           }
         }
@@ -138,7 +145,7 @@ export async function GET(request: Request) {
       list.push(p);
       byDay.set(p.attendance_day_id, list);
     }
-    for (const r of rows) r.proposals = r.dayId ? byDay.get(r.dayId) ?? [] : [];    for (const r of rows) r.proposals = r.dayId ? byDay.get(r.dayId) ?? [] : [];
+    for (const r of rows) r.proposals = r.dayId ? byDay.get(r.dayId) ?? [] : []; 
 
     rows.sort((x, y) => (x.date < y.date ? 1 : x.date > y.date ? -1 : 0));
     return NextResponse.json({ userId: user.id, data: rows });

@@ -7,6 +7,7 @@ export function useAppCopy(isArabic: boolean) {
     employee_inquiry: isArabic ? "استفسار موظف" : "Employee inquiry",
     data_update: isArabic ? "تحديث بيانات" : "Data update",
     general: isArabic ? "طلب موظف" : "Employee request",
+    permission: isArabic ? "طلب استئذان" : "Permission request",
   };
 
   const copy = {
@@ -78,6 +79,12 @@ export function useAppCopy(isArabic: boolean) {
         title: isArabic ? "خطابات التعريف" : "Employment Letters",
         description: isArabic ? "طلب خطابات ووثائق الموظف" : "Request employee letters and documents",
         prompt: isArabic ? "أحتاج إلى خطاب تعريف" : "I need an employment letter",
+      },
+      {
+        category: "permission" as const,
+        title: isArabic ? "طلبات الاستئذان" : "Permission Requests",
+        description: isArabic ? "استئذان لساعات أثناء الدوام" : "Short permission during work hours",
+        prompt: isArabic ? "أريد تقديم طلب استئذان" : "I'd like to request a permission",
       },
       {
         category: "employee_inquiry" as const,

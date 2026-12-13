@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { ApprovalError, type WorkflowRequestType } from "../types/approvalTypes";
 import type { ApprovalHandler, HandlerContext, SubjectInfo } from "../core/approvalEngine";
+import { applyPermissionApproval, rejectPermissionRequest } from "@/src/enterprise/business/permissions/permissionManager";
 
 const DISPUTE_TYPES = ["dispute_late", "dispute_absence", "excuse"];
 const OPEN_PROPOSALS = ["needs_review", "in_review", "needs_extra_approval"];
@@ -150,5 +151,36 @@ export const correctionHandler: ApprovalHandler = {
     if (cur?.status !== "rejected") {
       throw new ApprovalError("SUBJECT_STATE_CONFLICT", "The request is no longer pending.", 409);
     }
+  },
+};
+
+/* ---------------- Permission (employee_requests, request_type='permission') ---------------- */
+export const permissionHandler: ApprovalHandler = {
+  async describe(db: SupabaseClient, org: string, id: string): Promise<SubjectInfo | null> {
+    const { data, error } = await db.from("employee_requests")
+      .select("id,user_id,status,description,request_data")
+      .eq("id", id).eq("organization_id", org).eq("request_type", "permission").maybeSingle();
+    if (error) throw new Error(error.message);
+    if (!data) return null;
+    const rd = (data.request_data ?? {}) as Record<string, unknown>;
+    return {
+      requesterId: data.user_id as string, workflowType: "permission", status: data.status as string,
+      summary: {
+        permissionDate: rd.permission_date ?? null, startTime: rd.start_time ?? null,
+        endTime: rd.end_time ?? null, reason: (rd.reason as string) ?? data.description ?? "",
+      },
+    };
+  },
+  async onApproved(ctx) {
+    if (!ctx.finalApproverId) throw new ApprovalError("MISSING_APPROVER", "Final approver is required.", 400);
+    // اختيار الخصم محفوظ على الطلب من قرار المراجع؛ والتطبيق idempotent
+    await applyPermissionApproval(ctx.db, {
+      organizationId: ctx.organizationId,
+      requestId: ctx.instance.request_id,
+      actorId: ctx.finalApproverId,
+    });
+  },
+  async onRejected(ctx) {
+    await rejectPermissionRequest(ctx.db, ctx.organizationId, ctx.instance.request_id, ctx.finalApproverId, ctx.note);
   },
 };

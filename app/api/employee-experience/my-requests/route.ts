@@ -7,6 +7,7 @@ import { resolveWorkspaceIdentity } from "@/lib/workspace-identity/tenantResolve
 import { LeaveManager } from "@/src/enterprise/business/leave";
 import { EmploymentLetterManager } from "@/src/enterprise/business/employmentLetters/employmentLetterManager";
 import { loadVisibleApprovals, type ApprovalView } from "@/src/enterprise/business/approvals";
+import { PermissionManager, toPermissionView } from "@/src/enterprise/business/permissions/permissionManager";
 
 export async function GET() {
   try {
@@ -17,9 +18,11 @@ export async function GET() {
     // All user-facing queries are scoped to the authenticated user and active organization.
     const leaveManager = new LeaveManager(supabase);
     const letterManager = new EmploymentLetterManager(supabase);
-    const [leaves, letters, correctionsResult, genericResult, approvals] = await Promise.all([
+    const permissionManager = new PermissionManager(supabase);
+    const [leaves, letters, permissions, correctionsResult, genericResult, approvals] = await Promise.all([
       leaveManager.list(identity.organizationId, identity.userId),
       letterManager.list(identity.organizationId, identity.userId),
+      permissionManager.list(identity.organizationId, identity.userId),
       supabase.from("attendance_corrections")
         .select("id,user_id,organization_id,status,correction_type,work_date,reason,decision_note,created_at,reviewed_by,reviewed_at")
         .eq("organization_id", identity.organizationId)
@@ -39,6 +42,7 @@ export async function GET() {
     const correctionRows = correctionsResult.data ?? [];
     const approvalIds = [
       ...leaves.map((r) => `leave:${r.id}`),
+      ...permissions.map((r) => `permission:${r.id}`),
       ...correctionRows.map((r) => `attendance_correction:${r.id}`),
     ];
     const approvalBySubject = new Map<string, ApprovalView>();
@@ -48,7 +52,7 @@ export async function GET() {
     }
 
     const otherRequests = (genericResult.data ?? []).filter(
-      (r) => r.request_type !== "leave" && r.request_type !== "employment_letter",
+      (r) => r.request_type !== "leave" && r.request_type !== "employment_letter" && r.request_type !== "permission",
     );
 
     const rows = [
@@ -74,6 +78,18 @@ export async function GET() {
         description: r.reason,
         createdAt: r.createdAt,
         approval: null,
+        reviewedBy: r.reviewedBy,
+        reviewedAt: r.reviewedAt,
+      })),
+      ...permissions.map((r) => ({
+        id: r.id,
+        requestType: "permission",
+        title: "طلب استئذان",
+        status: r.status,
+        description: r.reason,
+        createdAt: r.createdAt,
+        permission: toPermissionView(r),
+        approval: approvalBySubject.get(`permission:${r.id}`) ?? null,
         reviewedBy: r.reviewedBy,
         reviewedAt: r.reviewedAt,
       })),

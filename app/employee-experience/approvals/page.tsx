@@ -12,8 +12,8 @@ type Workflow = {
 };
 type Member = { userId: string; name: string; role: string };
 
-const TYPES = ["leave", "attendance_correction", "attendance_dispute"];
-const TYPE_CODES: Record<string, string> = { leave: "LV", attendance_correction: "AC", attendance_dispute: "AD" };
+const TYPES = ["leave", "attendance_correction", "attendance_dispute", "permission"];
+const TYPE_CODES: Record<string, string> = { leave: "LV", attendance_correction: "AC", attendance_dispute: "AD", permission: "PR" };
 
 const input = "mt-1.5 block h-11 w-full rounded-xl border border-[var(--border-default)] bg-[var(--background)] px-3 text-sm font-bold text-[var(--text-primary)] outline-none transition focus:border-[var(--brand-primary)] focus:bg-[var(--surface)]";
 const btn = "inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-[var(--brand-primary)] px-5 text-sm font-black text-white shadow-sm transition hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)] focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50";
@@ -27,7 +27,7 @@ export default function ApprovalSettingsPage() {
   const ar = locale === "ar";
   const t = (a: string, e: string) => (ar ? a : e);
   const typeLabel = (k: string) =>
-    ({ leave: t("الإجازات", "Leave"), attendance_correction: t("تصحيح الحضور", "Attendance corrections"), attendance_dispute: t("اعتراض / عذر", "Disputes & excuses") } as Record<string, string>)[k] ?? k;
+    ({ leave: t("الإجازات", "Leave"), attendance_correction: t("تصحيح الحضور", "Attendance corrections"), permission: t("الاستئذان", "Permission requests"), attendance_dispute: t("اعتراض / عذر", "Disputes & excuses") } as Record<string, string>)[k] ?? k;
   const approverLabel = (k: string) =>
     ({ direct_manager: t("المدير المباشر", "Direct manager"), department_manager: t("مدير القسم", "Department manager"), specific_user: t("مستخدم محدد", "Specific user"), role: t("دور", "Role"), previous_approver_manager: t("مدير قسم الموافق السابق", "Department head of previous approver"),} as Record<string, string>)[k] ?? k;
 

@@ -14,6 +14,7 @@ import { HRRequestStatus, RequestCategory } from "./types";
 export function CategoryIcon({ category }: { category: RequestCategory }) {
   if (category === "leave") return <CalendarDays size={17} strokeWidth={1.8} />;
   if (category === "employment_letter") return <FileText size={17} strokeWidth={1.8} />;
+  if (category === "permission") return <Clock3 size={17} strokeWidth={1.8} />;
   if (category === "data_update") return <RefreshCw size={17} strokeWidth={1.8} />;
   return <MessageCircle size={17} strokeWidth={1.8} />;
 }

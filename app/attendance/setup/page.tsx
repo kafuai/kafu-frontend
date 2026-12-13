@@ -28,6 +28,7 @@ const iconBtn =
 const EMPTY_SHIFT = {
   name: "", startTime: "08:00", endTime: "16:00", workDays: [0, 1, 2, 3, 4],
   graceMinutes: 10, breakMinutes: 0, earlyCheckinMinutes: 120, locationId: "", deviceId: "",
+  isFlexible: false, flexLatestStart: "10:00", requiredMinutes: 480,
 };
 
 const sameDays = (a: number[], b: number[]) =>
@@ -75,6 +76,8 @@ export default function AttendanceSetupPage() {
         deviceHint: "الموظفون المسنَد لهم عبر جهاز لا يسجلون الحضور من الموقع، ويجب ربطهم بالجهاز أولاً.", viaDevice: "عبر الجهاز",
         source: "مصدر تسجيل الحضور", groupLoc: "مواقع العمل", groupDev: "أجهزة البصمة",
         sourceHint: "اختر موقعاً (تحقق جغرافي) أو جهاز بصمة. الوردية المرتبطة بجهاز لا يسجَّل حضورها من الموقع، ويجب ربط موظفيها بالجهاز قبل الإسناد.",
+        flexible: "دوام مرن", earliestStart: "أبكر وقت للحضور", latestStart: "آخر وقت للحضور", requiredHours: "الساعات المطلوبة",
+        flexHint: "يحضر الموظف في أي وقت ضمن النافذة، وينصرف بعد إكمال الساعات المطلوبة من وقت حضوره.",
       }
     : {
         badge: "ATTENDANCE", badgeSub: "Attendance setup",
@@ -111,6 +114,8 @@ export default function AttendanceSetupPage() {
         deviceHint: "Employees assigned through a device cannot check in from the web. They must be linked to the device first.", viaDevice: "Via device",
         source: "Attendance source", groupLoc: "Work locations", groupDev: "Fingerprint devices",
         sourceHint: "Choose a location (geofence) or a fingerprint device. A device shift cannot be checked in from the web, and its employees must be linked to the device before assignment.",
+        flexible: "Flexible hours", earliestStart: "Earliest check-in", latestStart: "Latest check-in", requiredHours: "Required hours",
+        flexHint: "The employee may check in any time within the window and leaves after completing the required hours from their check-in time.",
       };
 
   const [tab, setTab] = useState<Tab>("locations");
@@ -260,6 +265,9 @@ export default function AttendanceSetupPage() {
       breakMinutes: s.break_minutes,
       earlyCheckinMinutes: s.early_checkin_minutes,
       locationId: s.location_id || "",
+      isFlexible: Boolean(s.is_flexible),
+      flexLatestStart: (s.flex_latest_start ?? "10:00:00").slice(0, 5),
+      requiredMinutes: s.required_minutes ?? 480,
     });
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
@@ -277,6 +285,11 @@ export default function AttendanceSetupPage() {
     if (sf.earlyCheckinMinutes !== s.early_checkin_minutes) c.earlyCheckinMinutes = sf.earlyCheckinMinutes;
     if ((sf.locationId || null) !== (s.location_id ?? null)) c.locationId = sf.locationId || null;
     if ((sf.deviceId || null) !== (s.device_id ?? null)) c.deviceId = sf.deviceId || null;
+    if (sf.isFlexible !== Boolean(s.is_flexible)) c.isFlexible = sf.isFlexible;
+    if (sf.isFlexible) {
+      if (sf.flexLatestStart !== (s.flex_latest_start ?? "").slice(0, 5)) c.flexLatestStart = sf.flexLatestStart;
+      if (sf.requiredMinutes !== s.required_minutes) c.requiredMinutes = sf.requiredMinutes;
+    }
     return c;
   }, [editingShift, sf]);
 
@@ -579,25 +592,53 @@ export default function AttendanceSetupPage() {
                   {copy.name}
                   <input className={inputCls} value={sf.name} onChange={(e) => setSf({ ...sf, name: e.target.value })} />
                 </label>
-                <div className="grid gap-4 sm:grid-cols-2">
+                <label className="flex cursor-pointer items-center gap-3 text-sm font-bold text-[var(--text-secondary)]">
+                <input type="checkbox" className="h-4 w-4 accent-[var(--brand-primary)]"
+                  checked={sf.isFlexible} onChange={(e) => setSf({ ...sf, isFlexible: e.target.checked })} />
+                {copy.flexible}
+              </label>
+
+              <div className="grid gap-4 sm:grid-cols-2">
+                <label className={labelCls}>
+                  {sf.isFlexible ? copy.earliestStart : copy.start}
+                  <input type="time" dir="ltr" className={inputCls} value={sf.startTime}
+                    onChange={(e) => setSf({ ...sf, startTime: e.target.value })} />
+                </label>
+                {sf.isFlexible ? (
                   <label className={labelCls}>
-                    {copy.start}
-                    <input type="time" dir="ltr" className={inputCls} value={sf.startTime} onChange={(e) => setSf({ ...sf, startTime: e.target.value })} />
+                    {copy.latestStart}
+                    <input type="time" dir="ltr" className={inputCls} value={sf.flexLatestStart}
+                      onChange={(e) => setSf({ ...sf, flexLatestStart: e.target.value })} />
                   </label>
+                ) : (
                   <label className={labelCls}>
                     {copy.end}
-                    <input type="time" dir="ltr" className={inputCls} value={sf.endTime} onChange={(e) => setSf({ ...sf, endTime: e.target.value })} />
+                    <input type="time" dir="ltr" className={inputCls} value={sf.endTime}
+                      onChange={(e) => setSf({ ...sf, endTime: e.target.value })} />
                   </label>
-                </div>
+                )}
+              </div>
+
+              {sf.isFlexible && (
+                <>
+                  <label className={labelCls}>
+                    {copy.requiredHours}
+                    <input type="number" min={0.5} max={16} step={0.5} className={inputCls}
+                      value={sf.requiredMinutes / 60}
+                      onChange={(e) => setSf({ ...sf, requiredMinutes: Math.round(Number(e.target.value) * 60) })} />
+                  </label>
+                  <p className="text-[11px] font-bold leading-6 text-[var(--text-muted)]">{copy.flexHint}</p>
+                </>
+              )}
                 <div className="grid gap-4 sm:grid-cols-3">
                   <label className={labelCls}>
                     {copy.grace}
                     <input type="number" min={0} className={inputCls} value={sf.graceMinutes} onChange={(e) => setSf({ ...sf, graceMinutes: Number(e.target.value) })} />
                   </label>
-                  <label className={labelCls}>
+                  {/* <label className={labelCls}>
                     {copy.brk}
                     <input type="number" min={0} className={inputCls} value={sf.breakMinutes} onChange={(e) => setSf({ ...sf, breakMinutes: Number(e.target.value) })} />
-                  </label>
+                  </label> */}
                   <label className={labelCls}>
                     {copy.early}
                     <input type="number" min={0} className={inputCls} value={sf.earlyCheckinMinutes} onChange={(e) => setSf({ ...sf, earlyCheckinMinutes: Number(e.target.value) })} />
@@ -706,10 +747,15 @@ export default function AttendanceSetupPage() {
                         {s.crosses_midnight && (
                           <span className="rounded-md bg-indigo-50 px-2 py-0.5 text-[10px] font-black text-indigo-700">{copy.night}</span>
                         )}
+                        {s.is_flexible && (
+                          <span className="rounded-md bg-sky-50 px-2 py-0.5 text-[10px] font-black text-sky-700">{copy.flexible}</span>
+                        )}
                       </h3>
                       <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] font-bold text-[var(--text-secondary)]">
                         <span dir="ltr" className="rounded-md bg-[var(--surface-muted)] px-2 py-1 font-black text-[var(--text-primary)]">
-                          {s.start_time.slice(0, 5)} → {s.end_time.slice(0, 5)}
+                          {s.is_flexible
+                          ? `${s.start_time.slice(0, 5)} – ${(s.flex_latest_start ?? "").slice(0, 5)} · ${(s.required_minutes ?? 0) / 60}h`
+                          : `${s.start_time.slice(0, 5)} → ${s.end_time.slice(0, 5)}`}
                         </span>
                         <span className="inline-flex items-center gap-1 rounded-md bg-[var(--surface-muted)] px-2 py-1">
                           {s.device_id

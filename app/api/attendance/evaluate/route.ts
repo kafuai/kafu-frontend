@@ -14,6 +14,8 @@ import {
   calculateProposal, type DeductionPolicy, type IncidentType,
 } from "@/src/enterprise/business/attendance/core/deductionCalculator";
 import { LeaveManager, toDateKey } from "@/src/enterprise/business/leave";
+import { loadAuthorizedPermissions } from "@/src/enterprise/business/attendance/core/permissionWindows";
+import { createSupabaseAdminClient } from "@/lib/supabase-auth/admin";
 
 const MAX_DAYS = 31;
 
@@ -99,6 +101,7 @@ export async function POST(request: Request) {
         l.employeeId === userId && toDateKey(l.startDate) <= d && toDateKey(l.endDate) >= d);
 
     const holidaySet = new Set((hol.data ?? []).map((h) => h.holiday_date as string));
+    const authMap = await loadAuthorizedPermissions(createSupabaseAdminClient(), organizationId, null, from, to);
     const pendingCorr = new Set((corr.data ?? []).map((c) => `${c.user_id}|${c.work_date}`));
 
     const pendingDisputeIncidents = new Set<string>();
@@ -169,6 +172,7 @@ export async function POST(request: Request) {
           isHoliday: holidaySet.has(d),
           hasPendingCorrection: pendingCorr.has(key),
           absenceConfirmed: confirmedAbsent.has(key),
+          authorized: authMap.get(key),
         });
 
         scheduleByKey.set(key, { scheduledMinutes: s.scheduledMinutes });

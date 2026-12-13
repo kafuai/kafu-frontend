@@ -16,6 +16,9 @@ export type ShiftRow = {
   break_minutes: number;
   early_checkin_minutes: number;
   is_active: boolean;
+  is_flexible?: boolean;
+  flex_latest_start?: string | null;
+  required_minutes?: number | null;
 };
 
 export type LocationRow = {
@@ -48,7 +51,12 @@ export type Schedule = {
   earlyCheckinMinutes: number;
   scheduledMinutes: number;
   timezone: string;
+  flexLatestStart: number | null;
+  requiredMinutes: number | null;
+
 };
+
+export const lateAnchor = (s: Schedule) => s.flexLatestStart ?? s.start;
 
 export function assignmentCovers(a: AssignmentRow, dateKey: string): boolean {
   return a.effective_from <= dateKey && (a.effective_to === null || a.effective_to >= dateKey);
@@ -64,22 +72,37 @@ export function buildSchedule(
   if (!shift.is_active || !assignmentCovers(a, workDate)) return null;
   if (!shift.work_days.includes(weekdayOf(workDate))) return null;
 
-  const tz = location?.timezone || DEFAULT_TZ;
+    const tz = location?.timezone || DEFAULT_TZ;
   const start = zonedTimeToUtc(workDate, shift.start_time, tz);
-  const end = zonedTimeToUtc(
-    shift.crosses_midnight ? addDays(workDate, 1) : workDate,
-    shift.end_time,
-    tz,
-  );
+
+  const isFlex =
+    shift.is_flexible === true && !!shift.flex_latest_start && !!shift.required_minutes;
+
+  let end: number;
+  let flexLatestStart: number | null = null;
+  let scheduledMinutes: number;
+
+  if (isFlex) {
+    flexLatestStart = zonedTimeToUtc(workDate, shift.flex_latest_start!, tz);
+    end = flexLatestStart + shift.required_minutes! * 60_000;
+    scheduledMinutes = shift.required_minutes!;
+  } else {
+    end = zonedTimeToUtc(
+      shift.crosses_midnight ? addDays(workDate, 1) : workDate,
+      shift.end_time,
+      tz,
+    );
+    scheduledMinutes = Math.max(0, Math.round((end - start) / 60000) - shift.break_minutes);
+  }
 
   return {
-    workDate,
-    start,
-    end,
+    workDate, start, end,
     graceMinutes: shift.grace_minutes,
-    breakMinutes: shift.break_minutes,
+    breakMinutes: isFlex ? 0 : shift.break_minutes,
     earlyCheckinMinutes: shift.early_checkin_minutes,
-    scheduledMinutes: Math.max(0, Math.round((end - start) / 60000) - shift.break_minutes),
+    scheduledMinutes,
     timezone: tz,
+    flexLatestStart,
+    requiredMinutes: isFlex ? shift.required_minutes! : null,
   };
 }

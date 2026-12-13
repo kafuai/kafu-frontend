@@ -197,7 +197,7 @@ export async function POST(request: Request) {
         /* ------------- خصومات الحضور المعتمدة وغير المدرجة سابقًا ------------- */
     const { data: approvedRaw, error: approvedError } = await supabase
       .from("attendance_deduction_proposals")
-      .select("id, user_id, payroll_employee_id, final_amount")
+      .select("id, user_id, payroll_employee_id, final_amount, incident_type")
       .eq("organization_id", organizationId)
       .neq("resolution_type", "annual_leave")
       .in("status", ["approved", "apply_failed"])
@@ -228,7 +228,9 @@ export async function POST(request: Request) {
     const employeeIdSet = new Set(employees.map((e) => e.id));
 
     // employeeId -> { total, proposals[] }
-    const attendanceByEmployee = new Map<string, { total: number; proposals: { id: string; amount: number }[] }>();
+    const attendanceByEmployee = new Map<string, {
+  lateEarly: number; absence: number; proposals: { id: string; amount: number }[]
+}>();
     const orphanProposalIds: string[] = [];
 
     for (const p of approvedRaw ?? []) {
@@ -240,9 +242,13 @@ export async function POST(request: Request) {
 
       if (!empId) { orphanProposalIds.push(p.id as string); continue; }
 
-      const entry = attendanceByEmployee.get(empId) ?? { total: 0, proposals: [] };
+      const entry = attendanceByEmployee.get(empId) ?? { lateEarly: 0, absence: 0, proposals: [] };
       const amount = toNumber(p.final_amount);
-      entry.total = Math.round((entry.total + amount) * 100) / 100;
+      if (p.incident_type === "absence") {
+        entry.absence = Math.round((entry.absence + amount) * 100) / 100;
+      } else {
+        entry.lateEarly = Math.round((entry.lateEarly + amount) * 100) / 100;
+      }
       entry.proposals.push({ id: p.id as string, amount });
       attendanceByEmployee.set(empId, entry);
     }
@@ -261,17 +267,22 @@ export async function POST(request: Request) {
         unpaid_leave_days: 0,
       };
 
-      let result = calculatePayrollItem({ ...base, attendance_deduction: att?.total ?? 0 });
+      let result = calculatePayrollItem({ ...base, attendance_deduction: att?.lateEarly ?? 0 });
       let appliedProposals = att?.proposals ?? [];
 
-      // الصافي لا يمكن أن يكون سالبًا (قيد في قاعدة البيانات): لا نقص المبلغ بصمت
-      if (att && result.net_salary < 0) {
+      const absenceExtra = att?.absence ?? 0;
+      let absenceTotal = Math.round((result.absence_deduction + absenceExtra) * 100) / 100;
+      let net = Math.round((result.net_salary - absenceExtra + Number.EPSILON) * 100) / 100;
+
+      if (att && net < 0) {
         failedProposalIds.push(...att.proposals.map((p) => p.id));
         appliedProposals = [];
         result = calculatePayrollItem({ ...base, attendance_deduction: 0 });
+        absenceTotal = result.absence_deduction;
+        net = result.net_salary;
       }
 
-      return { employee, result, appliedProposals };
+      return { employee, result: { ...result, absence_deduction: absenceTotal, net_salary: net }, appliedProposals };
     });
 
     // Read Owner-managed holiday assignments and actual attendance through the

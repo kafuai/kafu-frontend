@@ -25,7 +25,16 @@ import { useLocalization } from "@/components/localization/LocalizationContext";
 /* -------------------------------------------------------------------------- */
 
 type RequestStatus = "pending" | "approved" | "rejected" | "cancelled";
-type RequestKind = "leave" | "employment_letter" | "attendance_correction";
+type RequestKind = "leave" | "employment_letter" | "attendance_correction" | "permission";
+
+type PermissionInfo = {
+  permissionDate: string; startTime: string; endTime: string; scheduledMinutes: number;
+  kind: "during_shift" | "late_arrival" | "early_leave";
+  deduction: {
+    type: "none" | "half_day" | "full_day" | "hours"; hours: number | null;
+    leave_days: number; leave_year: number; salary_days: number; salary_amount: number;
+  } | null;
+};
 
 function formatShortReference(id: string): string {
   const shortId = id.replace(/-/g, "").slice(-6).toUpperCase();
@@ -69,6 +78,8 @@ type EmployeeRequest = {
   leaveBalance?: LeaveBalanceInfo | null;
   approval: ApprovalInfo | null;
   canDecide: boolean;
+  permissionInfo?: PermissionInfo | null;
+  Permission?: PermissionInfo | null;
 };
 
 type ApiLeaveRequest = {
@@ -87,6 +98,7 @@ type ApiLeaveRequest = {
   leaveBalance?: LeaveBalanceInfo | null;
   approval?: ApprovalInfo | null;
   canDecide?: boolean;
+  permission?: PermissionInfo | null;
 };
 
 type LeaveBalanceInfo = {
@@ -120,6 +132,8 @@ export default function EmployeeExperienceRequestsPage() {
 
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<RequestStatus | "all">("all");
+  const [deductionType, setDeductionType] = useState<"none" | "half_day" | "full_day" | "hours">("none");
+  const [deductionHours, setDeductionHours] = useState("1");
 
   function formatDate(timestamp: number) {
     return new Intl.DateTimeFormat(isArabic ? "ar-SA" : "en-US", {
@@ -165,26 +179,38 @@ export default function EmployeeExperienceRequestsPage() {
     const kind = item.requestType;
     const isLeave = kind === "leave";
     const isCorrection = kind === "attendance_correction";
+    const isPermission = kind === "permission";
 
     return {
       id: item.id,
       employeeId: item.employeeId,
       employeeName: item.employeeName,
       requestType: kind,
-      title: isLeave
-        ? (isArabic ? "طلب إجازة" : "Leave request")
-        : isCorrection
-          ? (isArabic ? "طلب تصحيح حضور" : "Attendance correction request")
-          : (isArabic ? "طلب خطاب تعريف" : "Employment letter request"),
+      title: isPermission
+        ? (isArabic ? "طلب استئذان" : "Permission request")
+        : isLeave
+          ? (isArabic ? "طلب إجازة" : "Leave request")
+          : isCorrection
+            ? (isArabic ? "طلب تصحيح حضور" : "Attendance correction request")
+            : (isArabic ? "طلب خطاب تعريف" : "Employment letter request"),
       description: item.reason,
       status: item.status,
       createdAt: formatDate(item.createdAt),
       requestedDates:
-        isLeave && item.startDate && item.endDate
-          ? `${formatDate(item.startDate)} — ${formatDate(item.endDate)}`
-          : isCorrection && item.workDate
-            ? item.workDate
-            : undefined,
+      isPermission && item.permission
+          ? `${
+              item.permission.kind === "late_arrival"
+                ? (isArabic ? "حضور متأخر" : "Late arrival")
+                : item.permission.kind === "early_leave"
+                  ? (isArabic ? "انصراف مبكر" : "Early leave")
+                  : (isArabic ? "استئذان" : "Permission")
+            } · ${item.permission.permissionDate} · ${item.permission.startTime} — ${item.permission.endTime}`
+      : isLeave && item.startDate && item.endDate
+            ? `${formatDate(item.startDate)} — ${formatDate(item.endDate)}`
+            : isCorrection && item.workDate
+              ? item.workDate
+              : undefined,
+      Permission: item.permission ?? null,
       leaveTypeLabel:
         isLeave && item.leaveType
           ? leaveTypeLabels[item.leaveType] ?? item.leaveType
@@ -382,6 +408,12 @@ export default function EmployeeExperienceRequestsPage() {
   ) {
     setActionState("working");
     setActionMessage(null);
+    const deduction =
+      target.requestType === "permission" && decision === "approve"
+        ? deductionType === "hours"
+          ? { type: "hours", hours: Number(deductionHours) }
+          : { type: deductionType }
+        : undefined;
 
     try {
       let response: Response;
@@ -394,6 +426,7 @@ export default function EmployeeExperienceRequestsPage() {
           body: JSON.stringify({
             decision: decision === "approve" ? "approved" : "rejected",
             note,
+            ...(deduction ? { deduction } : {}),
           }),
         });
       } else {
@@ -406,7 +439,7 @@ export default function EmployeeExperienceRequestsPage() {
         response = await fetch(`${basePath}/${target.id}/${decision}`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ reason: note }),
+          body: JSON.stringify({ reason: note, ...(deduction ? { deduction } : {}) }),
         });
       }
 
@@ -636,6 +669,8 @@ export default function EmployeeExperienceRequestsPage() {
                         setSelectedRequestId(request.id);
                         setNote("");
                         setActionMessage(null);
+                        setDeductionType("none");
+                        setDeductionType("none");
                       }}
                     />
                   ))}
@@ -771,6 +806,17 @@ export default function EmployeeExperienceRequestsPage() {
                   </div>
                 </section>
 
+                {selectedRequest.Permission?.deduction && (
+                  <section className="rounded-2xl border border-[var(--border-default)] bg-[var(--background)] p-4 text-sm">
+                    <p className="mb-2 text-xs font-black">{isArabic ? "الخصم المطبّق" : "Applied deduction"}</p>
+                    <div className="grid grid-cols-3 gap-2">
+                      <BalanceStat label={isArabic ? "من الإجازة (يوم)" : "From leave (days)"} value={selectedRequest.Permission.deduction.leave_days} />
+                      <BalanceStat label={isArabic ? "من الراتب (يوم)" : "From salary (days)"} value={selectedRequest.Permission.deduction.salary_days} />
+                      <BalanceStat label={isArabic ? "مبلغ الراتب (ر.س)" : "Salary amount (SAR)"} value={selectedRequest.Permission.deduction.salary_amount} />
+                    </div>
+                  </section>
+                )}
+
                 {/* Approval path (only for requests that run through a workflow) */}
                 {selectedRequest.approval && (
                   <section>
@@ -883,6 +929,34 @@ export default function EmployeeExperienceRequestsPage() {
                         {copy.requestedActionText}
                       </p>
 
+                  {selectedRequest.requestType === "permission" && (
+                      <div className="mb-3 rounded-2xl border border-[var(--border-default)] bg-[var(--background)] p-4">
+                        <p className="mb-2 text-xs font-black">
+                          {isArabic ? "مقدار الخصم (من الإجازة السنوية أولًا ثم الراتب)" : "Deduction (annual leave first, then salary)"}
+                        </p>
+                        <div className="grid gap-2 sm:grid-cols-2">
+                          {([
+                            ["none", isArabic ? "بدون خصم" : "No deduction"],
+                            ["half_day", isArabic ? "خصم نصف يوم" : "Half day"],
+                            ["full_day", isArabic ? "خصم يوم كامل" : "Full day"],
+                            ["hours", isArabic ? "عدد ساعات محدد" : "Specific hours"],
+                          ] as const).map(([k, label]) => (
+                            <label key={k} className={`flex cursor-pointer items-center gap-2 rounded-xl border px-3 py-2.5 text-sm font-bold ${
+                              deductionType === k ? "border-[var(--brand-primary)] bg-[var(--brand-subtle)]" : "border-[var(--border-default)]"}`}>
+                              <input type="radio" name="perm-deduction" className="accent-[var(--brand-primary)]"
+                                checked={deductionType === k} onChange={() => setDeductionType(k)} />
+                              {label}
+                            </label>
+                          ))}
+                        </div>
+                        {deductionType === "hours" && (
+                          <input type="number" min="0.25" max="24" step="0.25" dir="ltr" value={deductionHours}
+                            onChange={(e) => setDeductionHours(e.target.value)}
+                            className="mt-3 h-11 w-40 rounded-xl border border-[var(--border-default)] bg-[var(--surface)] px-3 text-sm font-bold outline-none focus:border-[var(--brand-primary)]" />
+                        )}
+                      </div>
+                    )}
+
                       <textarea
                         value={note}
                         onChange={(event) => setNote(event.target.value)}
@@ -896,7 +970,7 @@ export default function EmployeeExperienceRequestsPage() {
                         <button
                           type="button"
                           onClick={() => void handleDecision(selectedRequest, "approve")}
-                          disabled={actionState === "working"}
+                          disabled={actionState === "working" || (selectedRequest.requestType === "permission" && deductionType === "hours" && !(Number(deductionHours) > 0))}
                           className="inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-xl bg-[var(--brand-primary)] px-4 text-sm font-extrabold text-white transition hover:bg-[var(--brand-hover)] disabled:cursor-not-allowed disabled:opacity-50"
                         >
                           <Check size={17} strokeWidth={2.4} />

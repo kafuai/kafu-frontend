@@ -60,7 +60,7 @@ export default function AttendanceDeductionsPage() {
         needsAmountHint: "لا يوجد مبلغ محسوب لهذه الواقعة. حدّد المبلغ يدويًا عبر «تعديل المبلغ» مع ذكر السبب.",
         extraHint: "يحتاج الى اعتماد اضافي.",
         decidedBy: "قرار بواسطة", minShort: "د",
-        types: { late: "تأخير", early_leave: "انصراف مبكر", absence: "غياب" } as Record<string, string>,
+        types: { late: "تأخير", early_leave: "انصراف مبكر", absence: "غياب", permission: "الاستئذان" } as Record<string, string>,
         statuses: {
           needs_review: "يحتاج إلى مراجعة", in_review: "قيد المراجعة", needs_extra_approval: "يحتاج اعتمادًا إضافيًا",
           apply_failed: "تعذّر إدراجه", approved: "معتمد", rejected: "مرفوض",
@@ -102,7 +102,7 @@ export default function AttendanceDeductionsPage() {
         needsAmountHint: "There is no calculated amount for this incident. Set the amount manually via “Adjust amount” with a reason.",
         extraHint: "This deduction is about your own account. You cannot approve or reject it yourself; another owner must.",
         decidedBy: "Decided by", minShort: "min",
-        types: { late: "Late", early_leave: "Early leave", absence: "Absence" } as Record<string, string>,
+        types: { late: "Late", early_leave: "Early leave", absence: "Absence", permission: "Permission" } as Record<string, string>,
         statuses: {
           needs_review: "Needs review", in_review: "In review", needs_extra_approval: "Needs extra approval",
           apply_failed: "Apply failed", approved: "Approved", rejected: "Rejected",

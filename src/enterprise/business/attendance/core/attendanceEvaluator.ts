@@ -1,9 +1,12 @@
-import { CHECKOUT_GRACE_MINUTES, type Schedule } from "../utils/schedule";
+import { CHECKOUT_GRACE_MINUTES, lateAnchor, type Schedule } from "../utils/schedule";
 
 export type DayStatus =
   | "scheduled" | "present" | "late" | "early_leave" | "late_early_leave"
   | "possible_absence" | "absent_confirmed" | "incomplete"
   | "correction_pending" | "on_leave" | "holiday";
+
+/** فترة مصرّح بها (استئذان معتمد) بالـ UTC ms */
+export interface AuthorizedInterval { start: number; end: number }
 
 export interface DayEvaluationInput {
   schedule: Schedule;
@@ -14,6 +17,8 @@ export interface DayEvaluationInput {
   isHoliday: boolean;
   hasPendingCorrection: boolean;
   absenceConfirmed: boolean;
+  /** استئذان معتمد: لا يُحتسب تأخيرًا ولا انصرافًا مبكرًا */
+  authorized?: readonly AuthorizedInterval[];
 }
 
 export interface DayEvaluation {
@@ -25,19 +30,41 @@ export interface DayEvaluation {
 
 const MIN = 60_000;
 
+export function authorizedOverlap(
+  intervals: readonly AuthorizedInterval[] | undefined, from: number, to: number,
+): number {
+  if (!intervals?.length || to <= from) return 0;
+  return intervals.reduce(
+    (sum, w) => sum + Math.max(0, Math.min(to, w.end) - Math.max(from, w.start)), 0,
+  );
+}
+
+/** تأخير جارٍ (عرض فقط) مع استثناء فترة الاستئذان المعتمدة. null = لا تأخير. */
+/** تأخير جارٍ (عرض فقط) مع استثناء فترة الاستئذان المعتمدة. null = لا تأخير. */
+export function runningLateMinutes(
+  s: Schedule, now: number, authorized?: readonly AuthorizedInterval[],
+): number | null {
+  const anchor = lateAnchor(s);
+  if (now > s.end) return null;
+  const raw = now - anchor - authorizedOverlap(authorized, anchor, now);
+  return raw > s.graceMinutes * MIN ? Math.floor(raw / MIN) : null;
+}
+
 export function evaluateDay(i: DayEvaluationInput): DayEvaluation {
-  const { schedule: s, checkIn, checkOut, now } = i;
+  const { schedule: s, checkIn, checkOut, now, authorized } = i;
   const base = { lateMinutes: 0, earlyLeaveMinutes: 0, workedMinutes: null as number | null };
 
   // A holiday is a calendar context, not a replacement for actual attendance.
-  // Preserve lateness/early-leave calculations when the employee actually worked.
   if (i.isHoliday && checkIn === null && checkOut === null) return { ...base, status: "holiday" };
   if (i.onApprovedLeave) return { ...base, status: "on_leave" };
 
-  const lateMinutes =
-    checkIn !== null && checkIn > s.start + s.graceMinutes * MIN
-      ? Math.floor((checkIn - s.start) / MIN)
-      : 0;
+  // التأخير من نقطة الاستحقاق (للمرنة: آخر وقت بدء) بعد طرح الاستئذان المعتمد
+  const anchor = lateAnchor(s);
+  let lateMinutes = 0;
+  if (checkIn !== null && checkIn > anchor + s.graceMinutes * MIN) {
+    const raw = checkIn - anchor - authorizedOverlap(authorized, anchor, checkIn);
+    lateMinutes = raw > s.graceMinutes * MIN ? Math.floor(raw / MIN) : 0;
+  }
 
   if (i.hasPendingCorrection) return { ...base, lateMinutes, status: "correction_pending" };
 
@@ -47,12 +74,21 @@ export function evaluateDay(i: DayEvaluationInput): DayEvaluation {
     return { ...base, status: now > s.end ? "possible_absence" : "scheduled" };
   }
 
+  // مرنة: النهاية = وقت الحضور الفعلي + الساعات المطلوبة
+  const expectedEnd =
+    s.flexLatestStart !== null && s.requiredMinutes
+      ? checkIn + s.requiredMinutes * MIN
+      : s.end;
+
   if (checkOut === null) {
-    if (now > s.end) return { ...base, lateMinutes, status: "incomplete" };
+    if (now > expectedEnd) return { ...base, lateMinutes, status: "incomplete" };
     return { ...base, lateMinutes, status: lateMinutes > 0 ? "late" : "present" };
   }
 
-  const earlyLeaveMinutes = checkOut < s.end ? Math.floor((s.end - checkOut) / MIN) : 0;
+  const earlyLeaveMinutes =
+    checkOut < expectedEnd
+      ? Math.max(0, Math.floor((expectedEnd - checkOut - authorizedOverlap(authorized, checkOut, expectedEnd)) / MIN))
+      : 0;
   const worked = Math.max(0, Math.round((checkOut - checkIn) / MIN) - s.breakMinutes);
 
   let status: DayStatus = "present";
@@ -76,7 +112,7 @@ export function pickEffectiveEvents(
   s: Schedule,
 ): { checkIn: number | null; checkOut: number | null } {
   const inWindowStart = s.start - s.earlyCheckinMinutes * MIN;
-    const outWindowEnd = s.end + CHECKOUT_GRACE_MINUTES * MIN;
+  const outWindowEnd = s.end + CHECKOUT_GRACE_MINUTES * MIN;
   const t = (e: EventLite) => new Date(e.occurred_at).getTime();
 
   const pick = (

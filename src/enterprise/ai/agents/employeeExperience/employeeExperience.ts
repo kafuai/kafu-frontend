@@ -52,7 +52,7 @@ export interface EmployeeExperienceResult {
   requestId?: string;
   classification: EmployeeMessageClassification;
   citedPolicyIds?: string[];
-  nextAction?: "sick_leave_form";
+  nextAction?: "sick_leave_form" | "permission_form";
 }
 
 /**
@@ -81,6 +81,11 @@ function detectMessageLanguage(message: string): "ar" | "en" {
   return arabicPattern.test(message) ? "ar" : "en";
 }
 
+const PERMISSION_INTENT =
+  /(استئذان|استأذن|استاذن|[إا]ذن\s*(?:خروج|مغادرة|مغادره)|permission\s*(?:request|to\s*leave)|exit\s*permission)/i;
+const QUESTION_START =
+  /^\s*(?:كيف|هل|ماذا|كم|متى|لماذا|ما\s|how\b|what\b|when\b|why\b|can\b|does\b|is\b)/i;
+
 const LEAVE_TYPE_LABELS: Record<LeaveType, { ar: string; en: string }> = {
   annual: { ar: "الإجازة السنوية", en: "annual leave" },
   sick: { ar: "الإجازة المرضية", en: "sick leave" },
@@ -108,6 +113,23 @@ export class EmployeeExperienceAgent {
     request: EmployeeExperienceRequest,
   ): Promise<EmployeeExperienceResult> {
     const messageLanguage = detectMessageLanguage(request.message);
+
+    if (
+      PERMISSION_INTENT.test(request.message) &&
+      !/[؟?]/.test(request.message) &&
+      !QUESTION_START.test(request.message)
+    ) {
+      return {
+        type: "clarification_needed",
+        message:
+          messageLanguage === "en"
+            ? "Please fill in the permission request form below: date, leave time, return time and reason."
+            : "يرجى تعبئة نموذج طلب الاستئذان أدناه: التاريخ ووقت الخروج ووقت العودة والسبب.",
+        status: "needs_info",
+        nextAction: "permission_form",
+        classification: { kind: "request", category: "permission", confidence: 1 },
+      };
+    }
 
     const classification = await classifyEmployeeMessage(
       request.message,

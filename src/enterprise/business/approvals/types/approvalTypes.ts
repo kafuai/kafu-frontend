@@ -1,7 +1,7 @@
-export const WORKFLOW_REQUEST_TYPES = ["leave", "attendance_correction", "attendance_dispute"] as const;
+export const WORKFLOW_REQUEST_TYPES = ["leave", "attendance_correction", "attendance_dispute", "permission"] as const;
 export type WorkflowRequestType = (typeof WORKFLOW_REQUEST_TYPES)[number];
 
-export const SUBJECT_TYPES = ["leave", "attendance_correction"] as const;
+export const SUBJECT_TYPES = ["leave", "attendance_correction", "permission"] as const;
 export type SubjectType = (typeof SUBJECT_TYPES)[number];
 
 export const APPROVER_TYPES = [ "direct_manager", "department_manager", "specific_user", "role", "previous_approver_manager",] as const;

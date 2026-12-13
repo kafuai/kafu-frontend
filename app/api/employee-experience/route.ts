@@ -1,18 +1,12 @@
 import "server-only";
-
 import { NextResponse } from "next/server";
-
 import { PolicyManager } from "@/src/enterprise/business/policies/policyManager";
-
 import { createSupabaseServerClient } from "@/lib/supabase-auth/server";
-
 import { resolveWorkspaceIdentity } from "@/lib/workspace-identity/tenantResolver";
-
 import { EmployeeExperienceAgent } from "@/src/enterprise/ai/agents/employeeExperience/employeeExperience";
-
 import { createEmployeeExperienceAgentProfile } from "@/src/enterprise/ai/agents/employeeExperience/employeeExperienceAgentProfile";
-
 import { resolveLeavePolicyAllowance } from "@/src/enterprise/ai/agents/employeeExperience/leavePolicyAllowance";
+import { PermissionManager, toPermissionView, type PermissionView } from "@/src/enterprise/business/permissions/permissionManager";
 
 import {
   LeaveManager,
@@ -23,9 +17,7 @@ import {
 } from "@/src/enterprise/business/leave";
 
 import { EmploymentLetterManager } from "@/src/enterprise/business/employmentLetters/employmentLetterManager";
-
 import { createSupabaseAdminClient } from "@/lib/supabase-auth/admin";
-
 import { hasPermission } from "@/lib/rbac/authorization";
 import { PERMISSIONS } from "@/lib/rbac/permissions";
 
@@ -38,7 +30,7 @@ import {
 type CombinedItem = {
   id: string;
   employeeId: string;
-  requestType: "leave" | "employment_letter" | "attendance_correction";
+  requestType: "leave" | "employment_letter" | "attendance_correction" | "permission";
   status: string;
   reason: string;
   createdAt: number;
@@ -52,6 +44,7 @@ type CombinedItem = {
   leaveBalance: Record<string, number> | null;
   approval: ApprovalView | null;
   canDecide: boolean;
+  permission?: PermissionView;
 };
 
 export async function GET(request: Request) {
@@ -90,9 +83,12 @@ export async function GET(request: Request) {
 
     const employeeIdFilter = mineOnly ? identity.userId : undefined;
 
-    const [allLeave, allLetters] = await Promise.all([
+    const permissionManager = new PermissionManager(mineOnly ? supabase : adminClient);
+
+    const [allLeave, allLetters, allPermissions] = await Promise.all([
       leaveManager.list(identity.organizationId, employeeIdFilter),
       employmentLetterManager.list(identity.organizationId, employeeIdFilter),
+      permissionManager.list(identity.organizationId, employeeIdFilter),
     ]);
 
     // Approvals this user is part of (HR: all). Approver sees a request only through its workflow.
@@ -105,6 +101,10 @@ export async function GET(request: Request) {
       : allLeave.filter((l) => approvals!.views.has(`leave:${l.id}`));
 
     const letterRequests = mineOnly || canManageLetters ? allLetters : [];
+
+    const permissionRequests = mineOnly || canManage
+      ? allPermissions
+      : allPermissions.filter((p) => approvals!.views.has(`permission:${p.id}`));
 
     // Attendance corrections/disputes are listed here only when they run through a workflow.
     type CorrectionRow = {
@@ -192,7 +192,7 @@ export async function GET(request: Request) {
     const previousUsageOf = (employeeId: string, type: LeaveType, year: number) =>
       previousUsageByEmployee.get(`${employeeId}:${type}:${year}`) ?? null;
 
-    const viewOf = (kind: "leave" | "attendance_correction", id: string): ApprovalView | null =>
+    const viewOf = (kind: "leave" | "attendance_correction" | "permission", id: string): ApprovalView | null =>
       approvals?.views.get(`${kind}:${id}`) ?? null;
 
     const combined: CombinedItem[] = [
@@ -238,6 +238,23 @@ export async function GET(request: Request) {
           canDecide: approval
             ? approval.canDecide
             : !mineOnly && canManage && leave.status === "pending",
+        };
+      }),
+            ...permissionRequests.map((p): CombinedItem => {
+        const approval = viewOf("permission", p.id);
+        return {
+          id: p.id,
+          employeeId: p.employeeId,
+          requestType: "permission",
+          status: p.status,
+          reason: p.reason,
+          createdAt: p.createdAt,
+          reviewedBy: p.reviewedBy,
+          reviewedAt: p.reviewedAt,
+          leaveBalance: null,
+          approval,
+          canDecide: approval ? approval.canDecide : !mineOnly && canManage && p.status === "pending",
+          permission: toPermissionView(p),
         };
       }),
       ...letterRequests.map((letter): CombinedItem => ({

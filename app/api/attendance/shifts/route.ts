@@ -52,8 +52,39 @@ function parse(body: any, partial: boolean): { error: string } | { out: Record<s
     out.device_id = body.deviceId;
   }
 
+  if (!partial || "isFlexible" in body) out.is_flexible = body.isFlexible === true;
+  if ("flexLatestStart" in body) {
+    if (body.flexLatestStart !== null && !hhmm(body.flexLatestStart)) return { error: "Invalid latest start time." };
+    out.flex_latest_start = body.flexLatestStart ? `${body.flexLatestStart}:00` : null;
+  }
+  if ("requiredMinutes" in body) {
+    if (body.requiredMinutes !== null && !int(body.requiredMinutes, 30, 960)) return { error: "Invalid required hours." };
+    out.required_minutes = body.requiredMinutes;
+  }
+
   if ("isActive" in body) out.is_active = body.isActive === true;
   return { out };
+}
+
+/** يحسب end_time للمرنة ويصفّر الحقول عند الوردية العادية. يرجع رسالة خطأ أو null */
+function normalizeFlex(o: Record<string, any>): string | null {
+  if (o.is_flexible !== true) {
+    o.flex_latest_start = null;
+    o.required_minutes = null;
+    return null;
+  }
+  if (!o.flex_latest_start || !o.required_minutes) {
+    return "A flexible shift needs a latest start time and required hours.";
+  }
+  if (o.flex_latest_start < o.start_time) {
+    return "Latest start time cannot be before the earliest start time.";
+  }
+  const [h, m] = (o.flex_latest_start as string).split(":").map(Number);
+  const endMin = h * 60 + m + o.required_minutes;
+  o.end_time = `${String(Math.floor(endMin / 60) % 24).padStart(2, "0")}:${String(endMin % 60).padStart(2, "0")}:00`;
+  o.crosses_midnight = endMin >= 1440;
+  o.break_minutes = 0;
+  return null;
 }
 
 async function checkDevice(organizationId: string, deviceId: string) {
@@ -95,6 +126,9 @@ export async function POST(request: Request) {
 
     const o = parsed.out;
 
+    const flexErr = normalizeFlex(o);
+    if (flexErr) return NextResponse.json({ error: flexErr }, { status: 400 });
+
     if (o.location_id && o.device_id) {
       return NextResponse.json({ error: "A shift can use a work location or a fingerprint device, not both." }, { status: 400 });
     }
@@ -108,7 +142,7 @@ export async function POST(request: Request) {
         ...o,
         location_id: o.location_id ?? null,
         device_id: o.device_id ?? null,
-        crosses_midnight: o.end_time < o.start_time,
+        crosses_midnight: o.crosses_midnight ?? o.end_time < o.start_time,
         organization_id: ctx.organizationId,
         created_by: ctx.user.id,
       })
@@ -144,7 +178,8 @@ export async function PATCH(request: Request) {
       if (bad) return bad;
     }
 
-    const scheduleKeys = ["start_time", "end_time", "work_days", "grace_minutes", "break_minutes", "early_checkin_minutes", "location_id", "device_id"];
+    const scheduleKeys = ["start_time","end_time","work_days","grace_minutes","break_minutes",
+    "early_checkin_minutes","location_id","device_id","is_flexible","flex_latest_start","required_minutes"];
     if (scheduleKeys.some((k) => k in o)) {
       const [days, events] = await Promise.all([
         ctx.supabase.from("attendance_days").select("id", { count: "exact", head: true })
@@ -167,6 +202,25 @@ export async function PATCH(request: Request) {
         o.crosses_midnight = e < s;
       }
     }
+
+    if (["is_flexible", "flex_latest_start", "required_minutes", "start_time"].some((k) => k in o)) {
+    const { data: cur } = await ctx.supabase.from("shifts")
+      .select("start_time,end_time,is_flexible,flex_latest_start,required_minutes,break_minutes")
+      .eq("id", body.id).eq("organization_id", ctx.organizationId).maybeSingle();
+    if (!cur) return NextResponse.json({ error: "Not found." }, { status: 404 });
+
+    const merged: Record<string, any> = { ...cur, ...o };
+    const err = normalizeFlex(merged);
+    if (err) return NextResponse.json({ error: err }, { status: 400 });
+
+    o.flex_latest_start = merged.flex_latest_start;
+    o.required_minutes = merged.required_minutes;
+    if (merged.is_flexible) {
+      o.end_time = merged.end_time;
+      o.crosses_midnight = merged.crosses_midnight;
+      o.break_minutes = 0;
+    }
+  }
 
     const { data, error } = await ctx.supabase.from("shifts")
       .update({ ...o, updated_at: new Date().toISOString() })

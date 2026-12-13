@@ -6,7 +6,8 @@ export type RequestCategory =
   | "employment_letter"
   | "employee_inquiry"
   | "data_update"
-  | "general";
+  | "general"
+  | "permission";
 
 export type SickFormState = "open" | "submitted" | "cancelled";
 
@@ -18,6 +19,7 @@ export type ChatMessage = {
   requestType?: RequestType;
   time: string;
   sickForm?: SickFormState;
+  permissionForm?: SickFormState;
 };
 
 export type HRRequestStatus = "pending" | "approved" | "rejected" | "cancelled";

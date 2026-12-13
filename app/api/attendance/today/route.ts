@@ -4,9 +4,10 @@ import { PERMISSIONS } from "@/lib/rbac/permissions";
 import { createSupabaseAdminClient } from "@/lib/supabase-auth/admin";
 import { getAttendanceContext } from "@/src/enterprise/business/attendance/core/attendanceContext";
 import { loadUserSchedules, pickFocus, type Candidate } from "@/src/enterprise/business/attendance/core/shiftResolver";
-import { evaluateDay, pickEffectiveEvents } from "@/src/enterprise/business/attendance/core/attendanceEvaluator";
+import { evaluateDay, pickEffectiveEvents, runningLateMinutes } from "@/src/enterprise/business/attendance/core/attendanceEvaluator";
+import { loadAuthorizedPermissions } from "@/src/enterprise/business/attendance/core/permissionWindows";
 import { LeaveManager, toDateKey } from "@/src/enterprise/business/leave";
-import { CHECKOUT_GRACE_MINUTES, DEFAULT_TZ } from "@/src/enterprise/business/attendance/utils/schedule";
+import { CHECKOUT_GRACE_MINUTES, DEFAULT_TZ, lateAnchor } from "@/src/enterprise/business/attendance/utils/schedule";
 import { addDays, dateKeyInTz } from "@/src/enterprise/business/attendance/utils/time";
 
 const MINUTE_MS = 60_000;
@@ -73,7 +74,7 @@ export async function GET() {
       allEvents = data ?? [];
     }
 
-    const build = (c: Candidate | null) => {
+    const build = async (c: Candidate | null) => {
       if (!c) return null;
       const s = c.schedule;
       const lo = s.start - s.earlyCheckinMinutes * MINUTE_MS;
@@ -98,25 +99,38 @@ export async function GET() {
         }
       }
 
+      const authorized = (
+        await loadAuthorizedPermissions(admin, organizationId, [user.id], s.workDate, s.workDate)
+      ).get(`${user.id}|${s.workDate}`);
+
       const live = evaluateDay({
         schedule: s, checkIn, checkOut, now,
         onApprovedLeave: onLeave,
         isHoliday: isOfficialHoliday && !holidayWorkAllowed,
         hasPendingCorrection: false,
         absenceConfirmed: false,
+        authorized,
       });
-      if (
-        live.status === "scheduled" && checkIn === null &&
-        now > s.start + s.graceMinutes * MINUTE_MS && now <= s.end
-      ) {
+
+      if (live.status === "scheduled" && checkIn === null &&
+        now > lateAnchor(s) + s.graceMinutes * MINUTE_MS && now <= s.end) {
         live.status = "late";
-        live.lateMinutes = Math.floor((now - s.start) / MINUTE_MS);
+        live.lateMinutes = Math.floor((now - lateAnchor(s)) / MINUTE_MS);
       }
+
       return {
         shiftName: c.shift.name,
         workDate: s.workDate,
         start: new Date(s.start).toISOString(),
         end: new Date(s.end).toISOString(),
+        flexible: s.flexLatestStart !== null,
+        flexLatestStart: s.flexLatestStart ? new Date(s.flexLatestStart).toISOString() : null,
+        requiredMinutes: s.requiredMinutes,
+        expectedEnd: new Date(
+          s.flexLatestStart !== null && s.requiredMinutes && checkIn
+            ? checkIn + s.requiredMinutes * 60_000
+            : s.end,
+        ).toISOString(),
         graceMinutes: s.graceMinutes,
         timezone: s.timezone,
         workDays: c.shift.work_days,
@@ -134,9 +148,11 @@ export async function GET() {
       };
     };
 
-    const curView = build(current);
-    const nextView = build(next);
-    const recentView = build(recent);
+    const [curView, nextView, recentView] = await Promise.all([
+      build(current),
+      build(next),
+      build(recent),
+    ]);
 
     let blockedReason: string | null = null;
     if (!curView) blockedReason = todayIsHoliday ? "official_holiday" : "no_active_shift";
