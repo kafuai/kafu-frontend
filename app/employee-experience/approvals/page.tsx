@@ -5,10 +5,10 @@ import { ArrowDown, ArrowUp, Eye, Plus, Power, Save, Trash2 } from "lucide-react
 import { useLocalization } from "@/components/localization/LocalizationContext";
 import { api, Banner } from "@/components/attendance/shared";
 
-type Step = { name?: string | null; approverType: string; approverUserId?: string | null; approverRole?: string | null; isRequired: boolean };
+type Step = { name?: string | null; approverType: string; approverUserId?: string | null; approverRole?: string | null; isRequired: boolean; maxLevels?: number | null; hrFinal?: boolean };
 type Workflow = {
   id: string; request_type: string; name: string; version: number; status: string;
-  steps: { name: string | null; approver_type: string; approver_user_id: string | null; approver_role: string | null; is_required: boolean }[];
+  steps: { name: string | null; approver_type: string; approver_user_id: string | null; approver_role: string | null; is_required: boolean; max_levels: number | null; hr_final: boolean }[];
 };
 type Member = { userId: string; name: string; role: string };
 
@@ -29,7 +29,7 @@ export default function ApprovalSettingsPage() {
   const typeLabel = (k: string) =>
     ({ leave: t("الإجازات", "Leave"), attendance_correction: t("تصحيح الحضور", "Attendance corrections"), permission: t("الاستئذان", "Permission requests"), attendance_dispute: t("اعتراض / عذر", "Disputes & excuses") } as Record<string, string>)[k] ?? k;
   const approverLabel = (k: string) =>
-    ({ direct_manager: t("المدير المباشر", "Direct manager"), department_manager: t("مدير القسم", "Department manager"), specific_user: t("مستخدم محدد", "Specific user"), role: t("دور", "Role"), previous_approver_manager: t("مدير قسم الموافق السابق", "Department head of previous approver"),} as Record<string, string>)[k] ?? k;
+    ({ direct_manager: t("المدير المباشر", "Direct manager"), department_manager: t("مدير القسم", "Department manager"), specific_user: t("مستخدم محدد", "Specific user"), role: t("دور", "Role"), previous_approver_manager: t("مدير قسم الموافق السابق", "Department head of previous approver"), management_chain: t("التسلسل الهرمي", "Management chain"),} as Record<string, string>)[k] ?? k;
 
   const [wfs, setWfs] = useState<Workflow[]>([]);
   const [members, setMembers] = useState<Member[]>([]);
@@ -50,7 +50,7 @@ export default function ApprovalSettingsPage() {
   }, []);
   useEffect(() => { void load(); }, [load]);
 
-  const toSteps = (w: Workflow): Step[] => w.steps.map((s) => ({ name: s.name, approverType: s.approver_type, approverUserId: s.approver_user_id, approverRole: s.approver_role, isRequired: s.is_required }));
+  const toSteps = (w: Workflow): Step[] => w.steps.map((s) => ({ name: s.name, approverType: s.approver_type, approverUserId: s.approver_user_id, approverRole: s.approver_role, isRequired: s.is_required, maxLevels: s.max_levels, hrFinal: s.hr_final }));
   const startEdit = (w: Workflow) => {
     setSelectedId(w.id);
     setEditId(w.id);
@@ -80,7 +80,10 @@ export default function ApprovalSettingsPage() {
     const r = await send("/api/approvals/workflows", { requestType: newType, name: typeLabel(newType), steps: [{ approverType: "department_manager", isRequired: true }] });
     startEdit(r.data);
   }, t("تم إنشاء مسودة.", "Draft created."));
-  const saveDraft = () => run(() => send(`/api/approvals/workflows/${editId}`, { name: editName, steps: editSteps }, "PUT"), t("تم الحفظ.", "Saved."));
+  const saveDraft = () => run(() => send(`/api/approvals/workflows/${editId}`, {
+  name: editName,
+  steps: editSteps.map((s, i) => ({ ...s, hrFinal: Boolean(s.hrFinal) && s.approverType === "management_chain" && i === editSteps.length - 1 })),
+}, "PUT"), t("تم الحفظ.", "Saved."));
   const act = (id: string, action: string) => run(async () => {
     const r = await send(`/api/approvals/workflows/${id}`, { action });
     if (action === "deactivate") startEdit(r.data);
@@ -246,7 +249,7 @@ export default function ApprovalSettingsPage() {
                         <span className="text-xs font-black text-[var(--text-muted)]">{step.is_required ? t("إلزامية", "Required") : t("اختيارية", "Optional")}</span>
                       </div>
                       <p className="mt-3 text-sm font-black">{step.name || approverLabel(step.approver_type)}</p>
-                      <p className="mt-1 text-xs font-bold text-[var(--text-secondary)]">{approverLabel(step.approver_type)}{step.approver_type === "role" && step.approver_role ? ` · ${step.approver_role}` : ""}</p>
+                      <p className="mt-1 text-xs font-bold text-[var(--text-secondary)]">{approverLabel(step.approver_type)}{step.approver_type === "role" && step.approver_role ? ` · ${step.approver_role}` : ""} {step.approver_type === "management_chain" ? ` · ${t(`حتى المستوى ${step.max_levels}`, `up to level ${step.max_levels}`)}${step.hr_final ? ` · ${t("ثم الموارد البشرية", "then HR")}` : ""}` : ""}</p>
                       {step.approver_type === "specific_user" && <p className="mt-1 break-all text-xs text-[var(--text-muted)]">{members.find((m) => m.userId === step.approver_user_id)?.name ?? step.approver_user_id}</p>}
                     </article>
                   ))}
@@ -282,9 +285,14 @@ export default function ApprovalSettingsPage() {
                         <select
                           className={`${input} !mt-0`}
                           value={s.approverType}
-                          onChange={(e) => patchStep(i, { approverType: e.target.value, approverUserId: null, approverRole: e.target.value === "role" ? "manager" : null })}
-                        >
-                        {["department_manager", "specific_user", "role", ...(i > 0 ? ["previous_approver_manager"] : [])].map((k) => <option key={k} value={k}>{approverLabel(k)}</option>)}
+                          onChange={(e) => patchStep(i, {
+                            approverType: e.target.value, approverUserId: null,
+                            approverRole: e.target.value === "role" ? "manager" : null,
+                            maxLevels: e.target.value === "management_chain" ? 1 : null,
+                            hrFinal: false,
+                          })}
+                          >
+                        {["department_manager", "management_chain", "specific_user", "role", ...(i > 0 ? ["previous_approver_manager"] : [])].map((k) => <option key={k} value={k}>{approverLabel(k)}</option>)}
                         </select>
                         {s.approverType === "specific_user" ? (
                           <select className={`${input} !mt-0`} value={s.approverUserId ?? ""} onChange={(e) => patchStep(i, { approverUserId: e.target.value || null })}>
@@ -296,6 +304,18 @@ export default function ApprovalSettingsPage() {
                             <option value="manager">{t("مدير", "Manager")}</option>
                             <option value="owner">{t("الموارد البشرية", "HR")}</option>
                           </select>
+                        ) : s.approverType === "management_chain" ? (
+                          <div>
+                            <select className={`${input} !mt-0`} value={s.maxLevels ?? 1} onChange={(e) => patchStep(i, { maxLevels: Number(e.target.value) })}>
+                              {Array.from({ length: 10 }, (_, k) => k + 1).map((n) => (
+                                <option key={n} value={n}>{t(`حتى المستوى ${n} تحت الإدارة العامة`, `Up to level ${n} under the root`)}</option>
+                              ))}
+                            </select>
+                            <p className="mt-1.5 text-[11px] font-bold leading-5 text-[var(--text-muted)]">
+                              {t("يصعد من إدارة الموظف مديرًا بعد مدير حتى المستوى المحدد. الإدارة العامة (الجذر) لا توافق. من هو بإجازة أو هو مقدّم الطلب يُتخطى.",
+                                "Goes up from the employee's department one manager at a time to the chosen level. The root never approves. Managers on leave or the requester are skipped.")}
+                            </p>
+                          </div>
                         ) : <span />}
                       </div>
 
@@ -304,6 +324,12 @@ export default function ApprovalSettingsPage() {
                           <input type="checkbox" className="h-4 w-4 accent-[var(--brand-primary)]" checked={s.isRequired} onChange={(e) => patchStep(i, { isRequired: e.target.checked })} />
                           {t("إلزامية", "Required")}
                         </label>
+                        {s.approverType === "management_chain" && i === editSteps.length - 1 && (
+                          <label className="flex cursor-pointer items-center gap-2 text-xs font-bold text-[var(--text-secondary)]">
+                            <input type="checkbox" className="h-4 w-4 accent-[var(--brand-primary)]" checked={s.hrFinal === true} onChange={(e) => patchStep(i, { hrFinal: e.target.checked })} />
+                            {t("موافقة الموارد البشرية في النهاية", "HR final approval")}
+                          </label>
+                        )}
                         <div className="flex gap-1.5">
                           <button type="button" className={iconBtn} onClick={() => move(i, -1)}><ArrowUp size={14} /></button>
                           <button type="button" className={iconBtn} onClick={() => move(i, 1)}><ArrowDown size={14} /></button>

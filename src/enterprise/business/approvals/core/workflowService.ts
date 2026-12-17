@@ -1,6 +1,6 @@
 import type { ApprovalRepository } from "./approvalRepository";
 import {
-  APPROVER_TYPES, ApprovalError, ASSIGNABLE_ROLES, WORKFLOW_REQUEST_TYPES,
+  APPROVER_TYPES, ApprovalError, ASSIGNABLE_ROLES, MAX_CHAIN_LEVELS, WORKFLOW_REQUEST_TYPES,
   type StepInput, type WorkflowRequestType, type WorkflowWithSteps,
 } from "../types/approvalTypes";
 
@@ -30,12 +30,24 @@ export async function validateSteps(repo: ApprovalRepository, org: string, raw: 
     if (type === "previous_approver_manager" && i === 0) {
       throw new ApprovalError("INVALID_STEPS", "The first step cannot be the manager of the previous approver.", 422);
     }
-    const s: StepInput = {
+        const s: StepInput = {
       name: typeof r.name === "string" && r.name.trim() ? r.name.trim().slice(0, 120) : null,
       approverType: type as StepInput["approverType"],
       approverUserId: null, approverRole: null,
       isRequired: r.isRequired !== false,
+      max_levels: null, hr_final: false,
     };
+    if (type === "management_chain") {
+      const lv = r.maxLevels;
+      if (typeof lv !== "number" || !Number.isInteger(lv) || lv < 1 || lv > MAX_CHAIN_LEVELS) {
+        throw new ApprovalError("INVALID_STEPS", `Step ${i + 1}: choose the number of levels (1–${MAX_CHAIN_LEVELS}).`, 400);
+      }
+      s.max_levels = lv;
+      s.hr_final = r.hrFinal === true;
+      if (s.hr_final && i !== raw.length - 1) {
+        throw new ApprovalError("INVALID_STEPS", `Step ${i + 1}: the HR final approval is only available on the last step.`, 422);
+      }
+    }
     if (type === "specific_user") {
       if (typeof r.approverUserId !== "string" || !UUID.test(r.approverUserId)) {
         throw new ApprovalError("INVALID_STEPS", `Step ${i + 1}: choose a user.`, 400);
@@ -52,6 +64,9 @@ export async function validateSteps(repo: ApprovalRepository, org: string, raw: 
   }
   if (!steps.some((s) => s.isRequired)) {
     throw new ApprovalError("INVALID_STEPS", "At least one step must be required.", 422);
+  }
+  if (steps.filter((s) => s.approverType === "management_chain").length > 1) {
+    throw new ApprovalError("INVALID_STEPS", "Only one management chain step is allowed per workflow.", 422);
   }
   const userIds = steps.map((s) => s.approverUserId).filter(Boolean) as string[];
   if (userIds.length) {
@@ -101,6 +116,7 @@ const toInput = (wf: WorkflowWithSteps) =>
   wf.steps.map((s) => ({
     name: s.name, approverType: s.approver_type, approverUserId: s.approver_user_id,
     approverRole: s.approver_role, isRequired: s.is_required,
+    maxLevels: s.max_levels, hrFinal: s.hr_final,
   }));
 
 export async function updateDraft(

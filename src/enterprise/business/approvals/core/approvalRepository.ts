@@ -5,7 +5,7 @@ import type {
 } from "../types/approvalTypes";
 
 const WF = "id,organization_id,request_type,name,version,status,created_by,created_at,updated_at,activated_at";
-const STEP = "id,organization_id,workflow_id,step_order,name,approver_type,approver_user_id,approver_role,is_required";
+const STEP = "id,organization_id,workflow_id,step_order,name,approver_type,approver_user_id,approver_role,is_required,max_levels,hr_final";
 export const INSTANCE_COLS =
   "id,organization_id,subject_type,workflow_type,request_id,workflow_id,workflow_version,requester_id,status,current_step_order,current_approver_ids,steps_snapshot,effect_status,effect_error,version,created_at,updated_at,completed_at";
 const DEC = "id,organization_id,instance_id,step_order,approver_user_id,decision,note,created_at";
@@ -96,10 +96,12 @@ export class ApprovalRepository {
     if (del.error) fail("clear steps", del.error);
     if (!steps.length) return;
     const { error } = await this.db.from("approval_workflow_steps").insert(
-      steps.map((s, i) => ({
+            steps.map((s, i) => ({
         organization_id: org, workflow_id: workflowId, step_order: i + 1, name: s.name ?? null,
         approver_type: s.approverType, approver_user_id: s.approverUserId ?? null,
         approver_role: s.approverRole ?? null, is_required: s.isRequired,
+        max_levels: s.approverType === "management_chain" ? (s.max_levels ?? null) : null,
+        hr_final: s.approverType === "management_chain" ? s.hr_final === true : false,
       })),
     );
     if (error) fail("insert steps", error);
@@ -259,15 +261,98 @@ export class ApprovalRepository {
     return (data?.manager_user_id as string) ?? null;
   }
 
-  async departmentManagers(org: string, userId: string): Promise<string[]> {
+   /* ------------------------------ department tree ------------------------------ */
+
+  /** Whole department tree of the organization (small table: one query). */
+  async departmentNodes(
+    org: string,
+  ): Promise<{ id: string; name: string; parent_id: string | null; manager_user_id: string | null }[]> {
+    const { data, error } = await this.db.from("departments")
+      .select("id,name,parent_id,manager_user_id").eq("organization_id", org);
+    if (error) fail("department nodes", error);
+    return (data ?? []) as { id: string; name: string; parent_id: string | null; manager_user_id: string | null }[];
+  }
+
+  /**
+   * Department managers from the user's own department upward (nearest first, de-duplicated).
+   * A user who belongs to no department but manages one starts from the parent of that department.
+   */
+  async managerChain(org: string, userId: string): Promise<string[]> {
+    const nodes = await this.departmentNodes(org);
+    const byId = new Map(nodes.map((n) => [n.id, n]));
+
     const dm = await this.db.from("department_members").select("department_id")
-      .eq("organization_id", org).eq("user_id", userId);
-    if (dm.error) fail("department members", dm.error);
-    const deptIds = (dm.data ?? []).map((r) => r.department_id as string);
-    if (!deptIds.length) return [];
-    const { data, error } = await this.db.from("department_managers").select("user_id")
-      .eq("organization_id", org).in("department_id", deptIds);
-    if (error) fail("department managers", error);
-    return [...new Set((data ?? []).map((r) => r.user_id as string))];
+      .eq("organization_id", org).eq("user_id", userId).limit(1).maybeSingle();
+    if (dm.error) fail("department member", dm.error);
+
+    let current: string | null = (dm.data?.department_id as string | undefined) ?? null;
+    if (!current) {
+      current = nodes.find((n) => n.manager_user_id === userId)?.parent_id ?? null;
+    }
+
+    const out: string[] = [];
+    const seen = new Set<string>();
+    while (current && !seen.has(current)) {
+      seen.add(current);
+      const node = byId.get(current);
+      if (!node) break;
+      if (node.manager_user_id && !out.includes(node.manager_user_id)) out.push(node.manager_user_id);
+      current = node.parent_id;
+    }
+    return out;
+  }
+
+    /**
+   * Departments from the user's own department up to the root (nearest first).
+   * depth: root = 0, its children = 1, ... A user who belongs to no department but manages one
+   * starts from the parent of that department (same rule as managerChain).
+   */
+  async departmentPath(
+    org: string, userId: string,
+  ): Promise<{ id: string; depth: number; manager_user_id: string | null }[]> {
+    const nodes = await this.departmentNodes(org);
+    const byId = new Map(nodes.map((n) => [n.id, n]));
+
+    const dm = await this.db.from("department_members").select("department_id")
+      .eq("organization_id", org).eq("user_id", userId).limit(1).maybeSingle();
+    if (dm.error) fail("department member", dm.error);
+
+    let current: string | null = (dm.data?.department_id as string | undefined) ?? null;
+    if (!current) current = nodes.find((n) => n.manager_user_id === userId)?.parent_id ?? null;
+
+    const path: typeof nodes = [];
+    const seen = new Set<string>();
+    while (current && !seen.has(current) && path.length < 50) {
+      seen.add(current);
+      const node = byId.get(current);
+      if (!node) break;
+      path.push(node);
+      current = node.parent_id;
+    }
+    return path.map((n, i) => ({ id: n.id, depth: path.length - 1 - i, manager_user_id: n.manager_user_id }));
+  }
+
+  /** Users who have an APPROVED leave covering today (Asia/Riyadh). Read-only. */
+  async usersOnLeave(org: string, userIds: string[], at: number = Date.now()): Promise<Set<string>> {
+    const away = new Set<string>();
+    if (!userIds.length) return away;
+
+    const dateKey = (ms: number) =>
+      new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Riyadh", year: "numeric", month: "2-digit", day: "2-digit" })
+        .format(new Date(ms));
+    const today = dateKey(at);
+
+    const { data, error } = await this.db.from("employee_requests").select("user_id,request_data")
+      .eq("organization_id", org).eq("request_type", "leave").eq("status", "approved").in("user_id", userIds);
+    if (error) fail("users on leave", error);
+
+    for (const row of data ?? []) {
+      const rd = (row.request_data ?? {}) as Record<string, unknown>;
+      const s = new Date(String(rd.start_date)).getTime();
+      const e = new Date(String(rd.end_date)).getTime();
+      if (!Number.isFinite(s) || !Number.isFinite(e)) continue;
+      if (dateKey(s) <= today && dateKey(e) >= today) away.add(row.user_id as string);
+    }
+    return away;
   }
 }

@@ -167,12 +167,14 @@ export default function EmployeeExperienceRequestsPage() {
     specific_user: isArabic ? "مستخدم محدد" : "Specific user",
     role: isArabic ? "دور" : "Role",
     previous_approver_manager: isArabic ? "مدير قسم الموافق السابق" : "Department head of previous approver",
+    management_chain: isArabic ? "التسلسل الهرمي" : "Management chain",
   };
 
   const skipReasonLabels: Record<string, string> = {
     same_approver_as_previous: isArabic ? "تم التخطي: نفس الشخص قرر على خطوة سابقة" : "Skipped: same person already decided an earlier step",
     no_eligible_approver: isArabic ? "تم التخطي: لا يوجد موافق مؤهل" : "Skipped: no eligible approver",
     no_previous_approver: isArabic ? "تم التخطي: لا يوجد موافق سابق" : "Skipped: no previous approver",
+    manager_on_leave: isArabic ? "تم التخطي: المدير في إجازة معتمدة" : "Skipped: manager is on approved leave",
   };
 
   function mapApiRequest(item: ApiLeaveRequest): EmployeeRequest {

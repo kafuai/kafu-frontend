@@ -4,8 +4,9 @@ export type WorkflowRequestType = (typeof WORKFLOW_REQUEST_TYPES)[number];
 export const SUBJECT_TYPES = ["leave", "attendance_correction", "permission"] as const;
 export type SubjectType = (typeof SUBJECT_TYPES)[number];
 
-export const APPROVER_TYPES = [ "direct_manager", "department_manager", "specific_user", "role", "previous_approver_manager",] as const;
+export const APPROVER_TYPES = ["direct_manager", "department_manager", "specific_user", "role", "previous_approver_manager", "management_chain"] as const;
 export type ApproverType = (typeof APPROVER_TYPES)[number];
+export const MAX_CHAIN_LEVELS = 10;
 export const ASSIGNABLE_ROLES = ["owner", "manager"] as const;
 
 export type WorkflowStatus = "draft" | "active" | "inactive";
@@ -21,6 +22,7 @@ export interface WorkflowRow {
 export interface WorkflowStepRow {
   id: string; organization_id: string; workflow_id: string; step_order: number; name: string | null;
   approver_type: ApproverType; approver_user_id: string | null; approver_role: string | null; is_required: boolean;
+    max_levels: number | null; hr_final: boolean;
 }
 export interface WorkflowWithSteps extends WorkflowRow { steps: WorkflowStepRow[] }
 
@@ -30,6 +32,7 @@ export interface StepInput {
   approverUserId?: string | null;
   approverRole?: string | null;
   isRequired: boolean;
+  max_levels: number | null; hr_final: boolean;
 }
 
 export interface StepSnapshot {

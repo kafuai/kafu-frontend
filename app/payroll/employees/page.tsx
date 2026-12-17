@@ -193,7 +193,7 @@ export default function EmployeesPage() {
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState("");
   const [notice, setNotice] = useState("");
-  const [departments, setDepartments] = useState<{ id: string; name: string }[]>([]);
+  const [departments, setDepartments] = useState<{ id: string; name: string; label: string }[]>([]);
   const [deptByUser, setDeptByUser] = useState<Record<string, string>>({});
   const [formDeptId, setFormDeptId] = useState("");
   const [invalidFields, setInvalidFields] = useState<(keyof EmployeeForm)[]>([]);
@@ -456,7 +456,7 @@ function getRoleLabel(role: string | null) {
       const res = await fetch("/api/departments", { cache: "no-store" });
       if (!res.ok) return; // not allowed (not owner): the department select is simply not shown
       const p = await res.json();
-      setDepartments((p.data ?? []).map((d: { id: string; name: string }) => ({ id: d.id, name: d.name })));
+      setDepartments((p.data ?? []).map((d: { id: string; name: string; path?: string }) => ({ id: d.id, name: d.name, label: d.path ?? d.name })));
       setDeptByUser(p.assignments ?? {});
     } catch {
       /* ignore */
@@ -1343,7 +1343,7 @@ function getRoleLabel(role: string | null) {
                                           >
                                             <option value="">{isArabic ? "— بدون قسم —" : "— No department —"}</option>
                                             {departments.map((d) => (
-                                              <option key={d.id} value={d.id}>{d.name}</option>
+                                              <option key={d.id} value={d.id}>{d.label}</option>
                                             ))}
                                           </select>
                                         </label>
