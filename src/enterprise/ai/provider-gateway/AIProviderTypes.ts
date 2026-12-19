@@ -13,6 +13,10 @@ export interface AIGenerationRequest {
   model?: string;
   correlationId?: string;
   metadata?: Readonly<Record<string, unknown>>;
+
+  /** Optional cost controls. Omitted = provider default (existing behaviour). */
+  maxOutputTokens?: number;
+  reasoningEffort?: "minimal" | "low" | "medium" | "high";
 }
 
 export interface AIGenerationUsage {
