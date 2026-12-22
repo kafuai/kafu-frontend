@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, LoaderCircle, RefreshCw } from "lucide-react";
 import { useLocalization } from "@/components/localization/LocalizationContext";
 import {
@@ -149,6 +149,8 @@ export default function AttendanceDashboardPage() {
   const [warning, setWarning] = useState("");
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
+  const lastEval = useRef<Record<string, number>>({});
+  const reqId = useRef(0);
 
   // الشهري
   const [month, setMonth] = useState(todayKey().slice(0, 7));
@@ -157,28 +159,38 @@ export default function AttendanceDashboardPage() {
   const [generated, setGenerated] = useState(false);
   const [monthlyError, setMonthlyError] = useState("");
 
-  const loadDaily = useCallback(async () => {
-    setState("loading");
-    setError("");
-    setWarning("");
-    try {
-      // تقييم اليوم (idempotent) كي تظهر المقترحات؛ لا تقييم لتاريخ مستقبلي
-      if (date <= todayKey()) {
-        try {
-          await post("/api/attendance/evaluate", { from: date, to: date });
-        } catch (e) {
-          setWarning(`${copy.evalWarn}${e instanceof Error ? ` ${localizeErrorMessage(e.message)}` : ""}`);
-        }
-      }
-      const r = await api(`/api/attendance/daily?date=${date}`);
-      setRows((r.data ?? []) as DailyRow[]);
-      setState("loaded");
-    } catch (e) {
-      setError(e instanceof Error ? localizeErrorMessage(e.message) : localizeErrorMessage(""));
-      setState("error");
+  const loadDaily = useCallback(async (force = false) => {
+  const id = ++reqId.current;
+  setState("loading");
+  setError("");
+  setWarning("");
+  try {
+    const r = await api(`/api/attendance/daily?date=${date}`);
+    if (id !== reqId.current) return;
+    setRows((r.data ?? []) as DailyRow[]);
+    setState("loaded");
+
+    const stale = Date.now() - (lastEval.current[date] ?? 0) > 60_000;
+    if (date <= todayKey() && (force || stale)) {
+      lastEval.current[date] = Date.now();
+      post("/api/attendance/evaluate", { from: date, to: date })
+        .then(async () => {
+          const r2 = await api(`/api/attendance/daily?date=${date}`);
+          if (id === reqId.current) setRows((r2.data ?? []) as DailyRow[]);
+        })
+        .catch((e) => {
+          if (id === reqId.current) {
+            setWarning(`${copy.evalWarn}${e instanceof Error ? ` ${localizeErrorMessage(e.message)}` : ""}`);
+          }
+        });
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [date]);
+  } catch (e) {
+    if (id !== reqId.current) return;
+    setError(e instanceof Error ? localizeErrorMessage(e.message) : localizeErrorMessage(""));
+    setState("error");
+  }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+}, [date]);
 
   useEffect(() => {
     void loadDaily();
@@ -359,7 +371,7 @@ export default function AttendanceDashboardPage() {
 
               <button
                 type="button"
-                onClick={() => void loadDaily()}
+                onClick={() => void loadDaily(true)}
                 disabled={state === "loading"}
                 className="inline-flex h-11 items-center gap-2 rounded-xl bg-[var(--brand-primary)] px-4 text-sm font-black text-white hover:opacity-90 disabled:opacity-50"
               >

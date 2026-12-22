@@ -17,23 +17,19 @@ export async function hydrate(
   supabase: SupabaseClient, organizationId: string, assignments: AssignmentRow[],
 ) {
   const shiftIds = [...new Set(assignments.map((a) => a.shift_id))];
-  const { data: shifts } = shiftIds.length
-    ? await supabase.from("shifts").select("*").eq("organization_id", organizationId).in("id", shiftIds)
-    : { data: [] as any[] };
-  const shiftById = new Map((shifts ?? []).map((s) => [s.id as string, s as ShiftRow]));
 
-  const locIds = [...new Set([
-    ...assignments.map((a) => a.location_id),
-    ...(shifts ?? []).map((s) => s.location_id),
-  ].filter(Boolean) as string[])];
-  const { data: locs } = locIds.length
-    ? await supabase.from("work_locations").select("*").eq("organization_id", organizationId).in("id", locIds)
-    : { data: [] as any[] };
-  const locById = new Map((locs ?? []).map((l) => [l.id as string, l as LocationRow]));
+  const [shiftsRes, locsRes] = await Promise.all([
+    shiftIds.length
+      ? supabase.from("shifts").select("*").eq("organization_id", organizationId).in("id", shiftIds)
+      : Promise.resolve({ data: [] as any[] }),
+    supabase.from("work_locations").select("*").eq("organization_id", organizationId),
+  ]);
+
+  const shiftById = new Map((shiftsRes.data ?? []).map((s: any) => [s.id as string, s as ShiftRow]));
+  const locById = new Map((locsRes.data ?? []).map((l: any) => [l.id as string, l as LocationRow]));
   return { shiftById, locById };
 }
 
-/** جداول الموظف حول الآن (أمس، اليوم، غدًا) لكل إسناد */
 export async function loadUserSchedules(
   supabase: SupabaseClient, organizationId: string, userId: string, now = Date.now(),
 ): Promise<{ hasAssignment: boolean; candidates: Candidate[] }> {

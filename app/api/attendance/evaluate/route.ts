@@ -14,10 +14,14 @@ import {
   calculateProposal, type DeductionPolicy, type IncidentType,
 } from "@/src/enterprise/business/attendance/core/deductionCalculator";
 import { LeaveManager, toDateKey } from "@/src/enterprise/business/leave";
-import { loadAuthorizedPermissions } from "@/src/enterprise/business/attendance/core/permissionWindows";
-import { createSupabaseAdminClient } from "@/lib/supabase-auth/admin";
 
 const MAX_DAYS = 31;
+const OPEN = ["needs_review", "in_review", "needs_extra_approval"];
+
+type ExistingProp = {
+  id: string; user_id: string; attendance_day_id: string;
+  incident_type: string; incident_date: string; status: string;
+};
 
 /** POST { from: "YYYY-MM-DD", to: "YYYY-MM-DD" } */
 export async function POST(request: Request) {
@@ -43,34 +47,46 @@ export async function POST(request: Request) {
     const winFrom = new Date(Date.parse(`${addDays(from, -1)}T00:00:00Z`)).toISOString();
     const winTo = new Date(Date.parse(`${addDays(to, 3)}T00:00:00Z`)).toISOString();
 
-    const [asg, evs, corr, hol, existingDays, policies] = await Promise.all([
-      supabase.from("shift_assignments")
-        .select("id,user_id,shift_id,location_id,effective_from,effective_to")
-        .eq("organization_id", organizationId)
-        .lte("effective_from", to)
-        .or(`effective_to.is.null,effective_to.gte.${from}`),
-      supabase.from("attendance_events")
-        .select("user_id,event_type,source,occurred_at,created_at")
-        .eq("organization_id", organizationId)
-        .gte("occurred_at", winFrom).lte("occurred_at", winTo),
-      supabase.from("attendance_corrections")
-        .select("user_id,work_date,correction_type")
-        .eq("organization_id", organizationId).eq("status", "pending")
-        .gte("work_date", from).lte("work_date", to),
-      supabase.from("organization_holidays")
-        .select("holiday_date")
-        .eq("organization_id", organizationId)
-        .gte("holiday_date", from).lte("holiday_date", to),
-      supabase.from("attendance_days")
-        .select("user_id,work_date,status")
-        .eq("organization_id", organizationId)
-        .gte("work_date", from).lte("work_date", to),
-      supabase.from("attendance_deduction_policies")
-        .select("*")
-        .eq("organization_id", organizationId).eq("is_active", true),
-    ]);
+    // مرحلة واحدة: كل شي بالتوازي
+    const [asg, evs, corr, hol, existingDays, policies, shiftsRes, locsRes, empsRes, propsRes, leavesAll] =
+      await Promise.all([
+        supabase.from("shift_assignments")
+          .select("id,user_id,shift_id,location_id,effective_from,effective_to")
+          .eq("organization_id", organizationId)
+          .lte("effective_from", to)
+          .or(`effective_to.is.null,effective_to.gte.${from}`),
+        supabase.from("attendance_events")
+          .select("user_id,event_type,source,occurred_at,created_at")
+          .eq("organization_id", organizationId)
+          .gte("occurred_at", winFrom).lte("occurred_at", winTo),
+        supabase.from("attendance_corrections")
+          .select("user_id,work_date,correction_type")
+          .eq("organization_id", organizationId).eq("status", "pending")
+          .gte("work_date", from).lte("work_date", to),
+        supabase.from("organization_holidays")
+          .select("holiday_date")
+          .eq("organization_id", organizationId)
+          .gte("holiday_date", from).lte("holiday_date", to),
+        supabase.from("attendance_days")
+          .select("user_id,work_date,status")
+          .eq("organization_id", organizationId)
+          .gte("work_date", from).lte("work_date", to),
+        supabase.from("attendance_deduction_policies")
+          .select("*")
+          .eq("organization_id", organizationId).eq("is_active", true),
+        supabase.from("shifts").select("*").eq("organization_id", organizationId),
+        supabase.from("work_locations").select("*").eq("organization_id", organizationId),
+        supabase.from("payroll_employees")
+          .select("id,user_id,basic_salary,housing_allowance,other_allowances")
+          .eq("organization_id", organizationId),
+        supabase.from("attendance_deduction_proposals")
+          .select("id,user_id,attendance_day_id,incident_type,incident_date,status")
+          .eq("organization_id", organizationId)
+          .gte("incident_date", from).lte("incident_date", to),
+        new LeaveManager(supabase).list(organizationId, undefined, { status: "approved" }),
+      ]);
 
-    for (const r of [asg, evs, corr, hol, existingDays, policies]) {
+    for (const r of [asg, evs, corr, hol, existingDays, policies, shiftsRes, locsRes, empsRes, propsRes]) {
       if (r.error) throw new Error(r.error.message);
     }
 
@@ -79,50 +95,28 @@ export async function POST(request: Request) {
       return NextResponse.json({ evaluated: 0, proposalsCreated: 0 });
     }
 
-    const shiftIds = [...new Set(assignments.map((a) => a.shift_id))];
-    const { data: shifts } = await supabase.from("shifts").select("*")
-      .eq("organization_id", organizationId).in("id", shiftIds);
-    const shiftById = new Map((shifts ?? []).map((s) => [s.id as string, s as ShiftRow]));
+    const shiftById = new Map((shiftsRes.data ?? []).map((s) => [s.id as string, s as ShiftRow]));
+    const locById = new Map((locsRes.data ?? []).map((l) => [l.id as string, l as LocationRow]));
 
-    const locIds = [...new Set([
-      ...assignments.map((a) => a.location_id),
-      ...(shifts ?? []).map((s) => s.location_id),
-    ].filter(Boolean) as string[])];
-    const { data: locs } = locIds.length
-      ? await supabase.from("work_locations").select("*")
-          .eq("organization_id", organizationId).in("id", locIds)
-      : { data: [] as LocationRow[] };
-    const locById = new Map((locs ?? []).map((l) => [l.id as string, l as LocationRow]));
-
-    // الإجازات المعتمدة
-    const leaves = await new LeaveManager(supabase).list(organizationId, undefined, { status: "approved" });
+    const leaves = leavesAll;
     const onLeave = (userId: string, d: string) =>
       leaves.find((l) =>
         l.employeeId === userId && toDateKey(l.startDate) <= d && toDateKey(l.endDate) >= d);
 
     const holidaySet = new Set((hol.data ?? []).map((h) => h.holiday_date as string));
-    const authMap = await loadAuthorizedPermissions(createSupabaseAdminClient(), organizationId, null, from, to);
     const pendingCorr = new Set((corr.data ?? []).map((c) => `${c.user_id}|${c.work_date}`));
 
     const pendingDisputeIncidents = new Set<string>();
-
     for (const c of corr.data ?? []) {
       let types: string[] = [];
-
-      if (c.correction_type === "dispute_late") {
-        types = ["late"];
-      } else if (c.correction_type === "dispute_absence") {
-        types = ["absence"];
-      } else if (c.correction_type === "excuse") {
-        types = ["late", "early_leave", "absence"];
-      }
-
+      if (c.correction_type === "dispute_late") types = ["late"];
+      else if (c.correction_type === "dispute_absence") types = ["absence"];
+      else if (c.correction_type === "excuse") types = ["late", "early_leave", "absence"];
       for (const type of types) {
-        pendingDisputeIncidents.add(
-          `${c.user_id}|${c.work_date}|${type}`,
-        );
+        pendingDisputeIncidents.add(`${c.user_id}|${c.work_date}|${type}`);
       }
     }
+
     const confirmedAbsent = new Set(
       (existingDays.data ?? [])
         .filter((d) => d.status === "absent_confirmed")
@@ -138,6 +132,10 @@ export async function POST(request: Request) {
 
     const policyByType = new Map(
       ((policies.data ?? []) as DeductionPolicy[]).map((p) => [p.incident_type, p]),
+    );
+
+    const empByUser = new Map(
+      (empsRes.data ?? []).filter((e) => e.user_id).map((e) => [e.user_id as string, e]),
     );
 
     type Row = {
@@ -172,7 +170,6 @@ export async function POST(request: Request) {
           isHoliday: holidaySet.has(d),
           hasPendingCorrection: pendingCorr.has(key),
           absenceConfirmed: confirmedAbsent.has(key),
-          authorized: authMap.get(key),
         });
 
         scheduleByKey.set(key, { scheduledMinutes: s.scheduledMinutes });
@@ -208,50 +205,19 @@ export async function POST(request: Request) {
     if (upErr) throw new Error(upErr.message);
 
     // ---- مقترحات الخصم (تأخير / انصراف مبكر) ----
-        // ---- مقترحات الخصم (تأخير / انصراف مبكر) ----
-    const OPEN = ["needs_review", "in_review", "needs_extra_approval"];
-    const chunk = <T,>(arr: T[], size: number): T[][] => {
-      const out: T[][] = [];
-      for (let i = 0; i < arr.length; i += size) out.push(arr.slice(i, i + size));
-      return out;
-    };
-
     const savedDays = saved ?? [];
-    const dayIds = savedDays.map((d) => d.id as string);
+    const dayIdSet = new Set(savedDays.map((d) => d.id as string));
 
-    const existingProps: {
-      id: string;
-      user_id: string;
-      attendance_day_id: string;
-      incident_type: string;
-      incident_date: string;
-      status: string;
-    }[] = [];
-    
-    for (const ids of chunk(dayIds, 100)) {
-      const { data, error: epErr } = await supabase
-        .from("attendance_deduction_proposals")
-        .select("id,user_id,attendance_day_id,incident_type,incident_date,status")
-        .eq("organization_id", organizationId)
-        .in("attendance_day_id", ids);
-      if (epErr) throw new Error(epErr.message);
-      existingProps.push(...(data ?? []));
-    }
+    // نفس السلوك القديم: فقط المقترحات المرتبطة بأيام تم تقييمها الآن
+    const existingProps = ((propsRes.data ?? []) as ExistingProp[])
+      .filter((p) => dayIdSet.has(p.attendance_day_id));
     const existingByKey = new Map(
       existingProps.map((p) => [`${p.attendance_day_id}|${p.incident_type}`, p]),
     );
 
-    const userIds = [...new Set(savedDays.map((d) => d.user_id as string))];
-    const { data: emps } = userIds.length
-      ? await supabase
-          .from("payroll_employees")
-          .select("id,user_id,basic_salary,housing_allowance,other_allowances")
-          .eq("organization_id", organizationId).in("user_id", userIds)
-      : { data: [] as any[] };
-    const empByUser = new Map((emps ?? []).map((e) => [e.user_id as string, e]));
-
     const wanted = new Set<string>();
     const toInsert: Record<string, unknown>[] = [];
+    const updates: Promise<void>[] = [];
     let proposalsCreated = 0;
     let proposalsUpdated = 0;
 
@@ -303,54 +269,69 @@ export async function POST(request: Request) {
             ...fields,
           });
         } else if (OPEN.includes(existing.status)) {
-          const { error: updErr } = await supabase
-            .from("attendance_deduction_proposals")
-            .update({ ...fields, updated_at: new Date().toISOString() })
-            .eq("id", existing.id).eq("organization_id", organizationId)
-            .in("status", OPEN);
-          if (updErr) throw new Error(updErr.message);
+          updates.push(
+            (async () => {
+              const { error } = await supabase
+                .from("attendance_deduction_proposals")
+                .update({ ...fields, updated_at: new Date().toISOString() })
+                .eq("id", existing.id).eq("organization_id", organizationId)
+                .in("status", OPEN);
+              if (error) throw new Error(error.message);
+            })(),
+          );
           proposalsUpdated += 1;
         }
         // مقترح مُقرَّر عليه: لا يُلمس أبدًا
       }
     }
 
-    if (toInsert.length > 0) {
-      const { data: created, error: pErr } = await supabase
-        .from("attendance_deduction_proposals")
-        .upsert(toInsert, {
-          onConflict: "organization_id,attendance_day_id,incident_type",
-          ignoreDuplicates: true,
-        })
-        .select("id");
-      if (pErr) throw new Error(pErr.message);
-      proposalsCreated = created?.length ?? 0;
-    }
-
-    // واقعة لم تعد قائمة (مثلًا بعد تصحيح معتمد): نرفض المقترح المفتوح، إلا إذا كان صاحبه هو المُقيِّم نفسه
-    for (const p of existingProps) {
-    if (p.incident_type === "absence") continue;
-    if (!OPEN.includes(p.status) || wanted.has(`${p.attendance_day_id}|${p.incident_type}`)) continue;
-    if (p.user_id === user.id) continue;
-
-    // Keep the deduction open while its related excuse/dispute
-    // is waiting for the remaining workflow approvals.
-    if (
-      pendingDisputeIncidents.has(
-        `${p.user_id}|${p.incident_date}|${p.incident_type}`,
+    // واقعة لم تعد قائمة: نرفض المقترحات المفتوحة دفعة واحدة
+    const toReject = existingProps
+      .filter((p) =>
+        p.incident_type !== "absence" &&
+        OPEN.includes(p.status) &&
+        !wanted.has(`${p.attendance_day_id}|${p.incident_type}`) &&
+        p.user_id !== user.id &&
+        !pendingDisputeIncidents.has(`${p.user_id}|${p.incident_date}|${p.incident_type}`),
       )
-    ) continue;
-      await supabase
-        .from("attendance_deduction_proposals")
-        .update({
-          status: "rejected",
-          decided_by: user.id,
-          decided_at: new Date().toISOString(),
-          decision_note: "Incident no longer applies after re-evaluation.",
-          updated_at: new Date().toISOString(),
-        })
-        .eq("id", p.id).eq("organization_id", organizationId).in("status", OPEN);
+      .map((p) => p.id);
+
+    const tasks: Promise<unknown>[] = [...updates];
+
+    if (toInsert.length > 0) {
+      tasks.push(
+        (async () => {
+          const { data: created, error: pErr } = await supabase
+            .from("attendance_deduction_proposals")
+            .upsert(toInsert, {
+              onConflict: "organization_id,attendance_day_id,incident_type",
+              ignoreDuplicates: true,
+            })
+            .select("id");
+          if (pErr) throw new Error(pErr.message);
+          proposalsCreated = created?.length ?? 0;
+        })(),
+      );
     }
+
+    if (toReject.length > 0) {
+      const nowIso = new Date().toISOString();
+      tasks.push(
+        (async () => {
+          const { error } = await supabase
+            .from("attendance_deduction_proposals")
+            .update({
+              status: "rejected", decided_by: user.id, decided_at: nowIso,
+              decision_note: "Incident no longer applies after re-evaluation.",
+              updated_at: nowIso,
+            })
+            .in("id", toReject).eq("organization_id", organizationId).in("status", OPEN);
+          if (error) throw new Error(error.message);
+        })(),
+      );
+    }
+
+    await Promise.all(tasks);
 
     await supabase.from("attendance_audit_log").insert({
       organization_id: organizationId,
