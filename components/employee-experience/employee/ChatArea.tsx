@@ -1,5 +1,5 @@
 import { Bot, Send, Sparkles, UserRound } from "lucide-react";
-import { FormEvent } from "react";
+import { FormEvent, useEffect, useRef } from "react";
 import { ChatMessage, SickFormState } from "./types";
 import { useAppCopy } from "./useAppCopy";
 import { CategoryIcon } from "./SharedUI";
@@ -30,33 +30,47 @@ export default function ChatArea({
   handlePermissionSuccess: (id: string, text: string) => void;
 }) {
   const { copy, categoryLabels } = useAppCopy(isArabic);
+  const scrollRef = useRef<HTMLDivElement>(null);
+
+  // نمرّر داخل الشات فقط (وليس الصفحة) لآخر رسالة
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (el) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+  }, [messages, isTyping]);
 
   return (
-    <div className="flex h-[680px] self-start sticky top-6 flex-col overflow-hidden rounded-[26px] border border-[var(--border)] bg-white shadow-[0_8px_30px_rgba(15,23,42,0.04)]">
+    <div
+      id="employee-chat"
+      className="flex h-[calc(100dvh-9rem)] max-h-[760px] min-h-[480px] scroll-mt-20 flex-col overflow-hidden rounded-[22px] border border-[var(--border-default)] bg-[var(--surface)] shadow-[var(--shadow-small)] sm:rounded-[26px] xl:sticky xl:top-20 xl:h-[680px] xl:max-h-none xl:self-start"
+    >
       {/* Header */}
-      <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4 sm:px-6">
-        <div className="flex items-center gap-3">
-          <div className="relative flex h-10 w-10 items-center justify-center rounded-xl bg-slate-50 text-[var(--brand-primary)]">
+      <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3.5 sm:px-6 sm:py-4">
+        <div className="flex min-w-0 items-center gap-3">
+          <div className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-slate-50 text-[var(--brand-primary)]">
             <Bot size={20} strokeWidth={1.8} />
-            <span className="absolute bottom-0 left-0 h-2.5 w-2.5 rounded-full border-2 border-white bg-emerald-500" />
+            <span className="absolute bottom-0 start-0 h-2.5 w-2.5 rounded-full border-2 border-white bg-emerald-500" />
           </div>
-          <div>
-            <p className="text-sm font-semibold text-slate-800">{copy.chatHeaderTitle}</p>
-            <p className="mt-0.5 text-[11px] text-slate-400">{copy.chatHeaderSubtitle}</p>
+          <div className="min-w-0">
+            <p className="truncate text-sm font-semibold text-slate-800">{copy.chatHeaderTitle}</p>
+            <p className="mt-0.5 truncate text-[11px] text-slate-400">{copy.chatHeaderSubtitle}</p>
           </div>
         </div>
       </div>
 
       {/* Messages */}
-      <div className="flex-1 overflow-y-auto bg-[linear-gradient(to_bottom,#ffffff,#fbfcfe)] px-4 py-6 sm:px-7">
-        <div className="mx-auto flex max-w-4xl flex-col gap-5">
+      <div
+        ref={scrollRef}
+        className="flex-1 overflow-y-auto overscroll-contain bg-[linear-gradient(to_bottom,#ffffff,#fbfcfe)] px-3 py-4 sm:px-7 sm:py-6"
+      >
+        <div className="mx-auto flex max-w-4xl flex-col gap-4 sm:gap-5">
           {messages.map((message) => {
             const isUser = message.type === "user";
+            const hasForm = Boolean(message.sickForm || message.permissionForm);
 
             return (
               <div
                 key={message.id}
-                className={`flex items-end gap-2.5 ${isUser ? "justify-start" : "justify-end"}`}
+                className={`flex items-end gap-2 sm:gap-2.5 ${isUser ? "justify-start" : "justify-end"}`}
               >
                 {!isUser && (
                   <div className="order-2 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[var(--brand-primary)] text-white">
@@ -64,9 +78,15 @@ export default function ChatArea({
                   </div>
                 )}
 
-                <div className={`order-1 ${(message.sickForm || message.permissionForm) ? "w-full max-w-[85%] sm:max-w-[480px]" : "max-w-[85%] sm:max-w-[72%]"}`}>
+                <div
+                  className={`order-1 min-w-0 ${
+                    hasForm
+                      ? "w-full max-w-[calc(100%-2.5rem)] sm:max-w-[480px]"
+                      : "max-w-[85%] sm:max-w-[72%]"
+                  }`}
+                >
                   <div
-                    className={`rounded-[20px] px-4 py-3.5 text-sm leading-7 ${
+                    className={`break-words rounded-[20px] px-4 py-3 text-sm leading-7 sm:py-3.5 ${
                       isUser
                         ? "rounded-bl-md bg-[var(--brand-primary)] text-white"
                         : "rounded-br-md border border-slate-100 bg-white text-slate-700 shadow-[0_4px_18px_rgba(15,23,42,0.045)]"
@@ -97,7 +117,7 @@ export default function ChatArea({
                     )}
                   </div>
 
-                  <div className={`mt-1.5 flex items-center gap-2 px-1 text-[10px] text-slate-400 ${isUser ? "justify-start" : "justify-end"}`}>
+                  <div className={`mt-1.5 flex flex-wrap items-center gap-2 px-1 text-[10px] text-slate-400 ${isUser ? "justify-start" : "justify-end"}`}>
                     {message.category && (
                       <span
                         className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 ${
@@ -139,9 +159,10 @@ export default function ChatArea({
       </div>
 
       {/* Composer */}
-      <div className="border-t border-slate-100 bg-white px-4 py-4 sm:px-6">
+      <div className="border-t border-slate-100 bg-white px-3 py-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:px-6 sm:py-4">
         <form onSubmit={handleSubmit} className="mx-auto max-w-4xl">
           <div className="relative flex items-end gap-2 rounded-[20px] border border-slate-200 bg-slate-50 p-2 transition focus-within:border-[var(--brand-primary)] focus-within:bg-white focus-within:ring-4 focus-within:ring-blue-50">
+            {/* text-base (16px) على الجوال كي لا يكبّر iOS الصفحة عند الكتابة */}
             <textarea
               value={input}
               onChange={(event) => setInput(event.target.value)}
@@ -153,7 +174,7 @@ export default function ChatArea({
               }}
               rows={1}
               placeholder={copy.inputPlaceholder}
-              className="min-h-[48px] flex-1 resize-none border-0 bg-transparent px-3 py-3 text-sm text-slate-700 outline-none placeholder:text-slate-400"
+              className="max-h-32 min-h-[48px] flex-1 resize-none border-0 bg-transparent px-3 py-3 text-base text-slate-700 outline-none placeholder:text-slate-400 sm:text-sm"
             />
             <button
               type="submit"
@@ -161,12 +182,12 @@ export default function ChatArea({
               className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[15px] bg-[var(--brand-primary)] text-white transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
               aria-label="Send"
             >
-              <Send size={18} strokeWidth={2} />
+              <Send size={18} strokeWidth={2} className="rtl:-scale-x-100" />
             </button>
           </div>
           <div className="mt-2 flex items-center justify-between px-1">
-            <p className="text-[10px] text-slate-400">{copy.sendHint}</p>
-            <div className="flex items-center gap-1.5 text-[10px] text-slate-400">
+            <p className="hidden text-[10px] text-slate-400 sm:block">{copy.sendHint}</p>
+            <div className="flex items-center gap-1.5 text-[10px] text-slate-400 sm:ms-0">
               <Sparkles size={12} />
               {copy.poweredByAI}
             </div>

@@ -76,6 +76,10 @@ const CONTENT = {
   },
 } as const;
 
+/* text-base (16px): أي حقل أقل من 16px يجعل iOS يكبّر الصفحة عند التركيز */
+const fieldCls =
+  "h-12 w-full rounded-xl border border-slate-200 bg-white px-4 text-base text-slate-900 outline-none transition focus:border-emerald-500 focus:ring-4 focus:ring-emerald-100";
+
 export default function LoginForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -154,13 +158,13 @@ export default function LoginForm() {
       <div>
         <p className="text-sm font-bold text-emerald-700">{t.badge}</p>
 
-        <h2 className="mt-3 text-3xl font-black text-slate-950">{t.title}</h2>
+        <h2 className="mt-2 text-2xl font-black text-slate-950 sm:mt-3 sm:text-3xl">{t.title}</h2>
 
-        <p className="mt-3 text-sm leading-7 text-slate-500">{t.subtitle}</p>
+        <p className="mt-2 text-sm leading-7 text-slate-500 sm:mt-3">{t.subtitle}</p>
       </div>
 
       {registrationRequiresConfirmation ? (
-        <div role="status" className="mt-7 rounded-2xl border border-emerald-200 bg-emerald-50 p-5">
+        <div role="status" className="mt-6 rounded-2xl border border-emerald-200 bg-emerald-50 p-4 sm:mt-7 sm:p-5">
           <div className="flex items-start gap-3">
             <MailCheck className="mt-0.5 h-5 w-5 shrink-0 text-emerald-700" />
 
@@ -181,7 +185,7 @@ export default function LoginForm() {
                 type="button"
                 disabled={isResending}
                 onClick={handleResendConfirmation}
-                className="mt-4 inline-flex items-center gap-2 text-sm font-bold text-emerald-800 transition hover:text-emerald-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 disabled:cursor-not-allowed disabled:opacity-60"
+                className="mt-2 inline-flex min-h-11 items-center gap-2 text-sm font-bold text-emerald-800 transition hover:text-emerald-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 disabled:cursor-not-allowed disabled:opacity-60"
               >
                 <RefreshCw className={`h-4 w-4 ${isResending ? "animate-spin" : ""}`} />
                 {isResending ? t.alerts.resending : t.alerts.resendBtn}
@@ -192,7 +196,7 @@ export default function LoginForm() {
       ) : null}
 
       {passwordUpdated ? (
-        <div role="status" className="mt-7 flex items-start gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 p-5">
+        <div role="status" className="mt-6 flex items-start gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 p-4 sm:mt-7 sm:p-5">
           <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-700" />
           <div>
             <p className="font-black text-emerald-900">{t.alerts.passwordUpdatedTitle}</p>
@@ -201,7 +205,7 @@ export default function LoginForm() {
         </div>
       ) : null}
 
-      <form onSubmit={handleSubmit} className="mt-8 space-y-5">
+      <form onSubmit={handleSubmit} className="mt-6 space-y-4 sm:mt-8 sm:space-y-5">
         <div>
           <label htmlFor="email" className="mb-2 block text-sm font-bold text-slate-700">
             {t.form.emailLabel}
@@ -209,11 +213,16 @@ export default function LoginForm() {
           <input
             id="email"
             type="email"
-            autoComplete="email"
+            inputMode="email"
+            autoComplete="username"
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            enterKeyHint="next"
             required
             value={email}
             onChange={(event) => setEmail(event.target.value)}
-            className={`h-12 w-full rounded-xl border border-slate-200 bg-white px-4 text-sm text-slate-900 outline-none transition focus:border-emerald-500 focus:ring-4 focus:ring-emerald-100 ${isArabic ? "text-right" : "text-left"}`}
+            className={`${fieldCls} ${isArabic ? "text-right" : "text-left"}`}
             dir="ltr"
           />
         </div>
@@ -227,26 +236,34 @@ export default function LoginForm() {
               id="password"
               type={showPassword ? "text" : "password"}
               autoComplete="current-password"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              enterKeyHint="go"
               required
               minLength={8}
               value={password}
               onChange={(event) => setPassword(event.target.value)}
-              className={`h-12 w-full rounded-xl border border-slate-200 bg-white px-4 text-sm text-slate-900 outline-none transition focus:border-emerald-500 focus:ring-4 focus:ring-emerald-100 ${isArabic ? "text-right pl-12" : "text-left pr-12"}`}
+              className={`${fieldCls} ${isArabic ? "pl-14 text-right" : "pr-14 text-left"}`}
               dir="ltr"
             />
+            {/* زر الإظهار 44×44 (الحد الأدنى لهدف اللمس) */}
             <button
               type="button"
               onClick={() => setShowPassword((current) => !current)}
               aria-label={showPassword ? t.form.hidePassword : t.form.showPassword}
               aria-pressed={showPassword}
-              className={`absolute top-1/2 inline-flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-lg text-slate-500 transition hover:bg-slate-100 hover:text-emerald-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 ${isArabic ? "left-3" : "right-3"}`}
+              className={`absolute top-1/2 inline-flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-lg text-slate-500 transition hover:bg-slate-100 hover:text-emerald-700 active:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 ${isArabic ? "left-0.5" : "right-0.5"}`}
             >
-              {showPassword ? <Eye className="h-5 w-5" /> : <EyeOff className="h-5 w-5" /> }
+              {showPassword ? <Eye className="h-5 w-5" /> : <EyeOff className="h-5 w-5" />}
             </button>
           </div>
 
-          <div className="mt-2 text-start">
-            <Link href="/forgot-password" className="text-xs font-bold text-emerald-700 hover:text-emerald-800">
+          <div className="mt-1 text-start">
+            <Link
+              href="/forgot-password"
+              className="inline-flex min-h-11 items-center text-sm font-bold text-emerald-700 hover:text-emerald-800"
+            >
               {t.form.forgotPassword}
             </Link>
           </div>
@@ -273,9 +290,9 @@ export default function LoginForm() {
         </button>
       </form>
 
-      <p className="mt-7 text-center text-sm text-slate-500">
+      <p className="mt-5 text-center text-sm text-slate-500 sm:mt-7">
         {t.footer.question}
-        <Link href="/book-demo" className="font-bold text-emerald-700 hover:text-emerald-800">
+        <Link href="/book-demo" className="inline-block py-2 font-bold text-emerald-700 hover:text-emerald-800">
           {t.footer.link}
         </Link>
       </p>

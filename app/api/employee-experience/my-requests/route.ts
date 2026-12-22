@@ -66,6 +66,7 @@ export async function GET() {
         startDate: r.startDate,
         endDate: r.endDate,
         leaveType: r.type,
+        attachment: r.attachment ? { fileName: r.attachment.fileName, mimeType: r.attachment.mimeType, sizeBytes: r.attachment.sizeBytes } : null,
         approval: approvalBySubject.get(`leave:${r.id}`) ?? null,
         reviewedBy: r.reviewedBy,
         reviewedAt: r.reviewedAt,

@@ -39,6 +39,7 @@ type CombinedItem = {
   startDate?: number;
   endDate?: number;
   leaveType?: string;
+  attachment?: { fileName: string; mimeType: string; sizeBytes: number } | null;
   correctionType?: string;
   workDate?: string;
   leaveBalance: Record<string, number> | null;
@@ -225,6 +226,7 @@ export async function GET(request: Request) {
           employeeId: leave.employeeId,
           requestType: "leave",
           leaveType: leave.type,
+          attachment: leave.attachment ? { fileName: leave.attachment.fileName, mimeType: leave.attachment.mimeType, sizeBytes: leave.attachment.sizeBytes } : null,
           status: leave.status,
           reason: leave.reason,
           startDate: leave.startDate,

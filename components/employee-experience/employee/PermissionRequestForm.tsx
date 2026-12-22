@@ -95,8 +95,9 @@ export default function PermissionRequestForm({
     );
   }
 
+  /* text-base على الجوال (16px) كي لا يكبّر iOS الصفحة عند التركيز */
   const field =
-    "mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs outline-none focus:border-[var(--brand-primary)] focus:bg-white";
+    "mt-1 block w-full min-w-0 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-2.5 text-base outline-none focus:border-[var(--brand-primary)] focus:bg-white sm:py-2 sm:text-xs";
 
   return (
     <div className="mt-3 space-y-3 border-t border-slate-100 pt-3">
@@ -119,12 +120,12 @@ export default function PermissionRequestForm({
       </label>
 
       {kind === "during_shift" && (
-        <div className="grid grid-cols-2 gap-2">
-          <label className="block text-[11px] font-medium text-slate-600">
+        <div className="grid grid-cols-1 gap-2 min-[420px]:grid-cols-2">
+          <label className="block min-w-0 text-[11px] font-medium text-slate-600">
             {t.start}
             <input type="time" dir="ltr" value={startTime} onChange={(e) => setStartTime(e.target.value)} className={field} />
           </label>
-          <label className="block text-[11px] font-medium text-slate-600">
+          <label className="block min-w-0 text-[11px] font-medium text-slate-600">
             {t.end}
             <input type="time" dir="ltr" value={endTime} onChange={(e) => setEndTime(e.target.value)} className={field} />
           </label>
@@ -159,11 +160,11 @@ export default function PermissionRequestForm({
 
       <div className="flex gap-2">
         <button type="button" onClick={submit} disabled={!canSubmit}
-          className="flex-1 rounded-xl bg-[var(--brand-primary)] px-3 py-2 text-xs font-semibold text-white transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40">
+          className="min-h-11 flex-1 rounded-xl bg-[var(--brand-primary)] px-3 py-2 text-sm font-semibold text-white transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40 sm:min-h-0 sm:text-xs">
           {submitting ? t.sending : t.submit}
         </button>
         <button type="button" onClick={onCancel} disabled={submitting}
-          className="rounded-xl border border-slate-200 px-3 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50 disabled:opacity-40">
+          className="min-h-11 rounded-xl border border-slate-200 px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-50 disabled:opacity-40 sm:min-h-0 sm:px-3 sm:text-xs">
           {t.cancel}
         </button>
       </div>

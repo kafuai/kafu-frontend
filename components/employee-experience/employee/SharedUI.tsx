@@ -34,7 +34,7 @@ export function SkeletonBlock({ className = "" }: { className?: string }) {
 
 export function LeaveBalanceSkeleton() {
   return (
-    <div aria-busy="true" className="rounded-[26px] border border-[var(--border)] bg-white p-5 shadow-[0_8px_30px_rgba(15,23,42,0.04)]">
+    <div aria-busy="true" className="rounded-[22px] border border-[var(--border-default)] bg-[var(--surface)] p-4 shadow-[var(--shadow-small)] sm:rounded-[26px] sm:p-5">
       <div className="mb-4 flex items-center justify-between">
         <div>
           <SkeletonBlock className="h-4 w-36" />

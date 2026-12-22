@@ -18,6 +18,14 @@ import {
 import PasswordStrengthIndicator from "./PasswordStrengthIndicator";
 import { validatePassword } from "@/lib/passwordValidation";
 
+/* text-base (16px) كي لا يكبّر iOS الصفحة عند التركيز */
+const passwordFieldCls =
+  "h-12 w-full rounded-xl border border-slate-200 bg-white px-4 pl-14 text-left text-base text-slate-900 outline-none transition focus:border-emerald-500 focus:ring-4 focus:ring-emerald-100";
+
+/* زر الإظهار 44×44 (الحد الأدنى لهدف اللمس) */
+const toggleBtnCls =
+  "absolute left-0.5 top-1/2 inline-flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-lg text-slate-500 transition hover:bg-slate-100 hover:text-emerald-700 active:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500";
+
 export default function ResetPasswordForm() {
   const router = useRouter();
 
@@ -46,19 +54,23 @@ export default function ResetPasswordForm() {
     if (!passwordValidation.valid) {
       switch (passwordValidation.reason) {
         case "too_short":
-          setErrorMessage("Password must be at least 8 characters.");
+          setErrorMessage("يجب أن تتكون كلمة المرور من ٨ أحرف على الأقل.");
           break;
 
         case "letter_required":
-          setErrorMessage("Password must contain at least one letter.");
+          setErrorMessage("يجب أن تحتوي كلمة المرور على حرف واحد على الأقل.");
           break;
 
         case "number_required":
-          setErrorMessage("Password must contain at least one number.");
+          setErrorMessage("يجب أن تحتوي كلمة المرور على رقم واحد على الأقل.");
           break;
 
         case "whitespace_not_allowed":
-          setErrorMessage("Password cannot contain spaces.");
+          setErrorMessage("لا يمكن أن تحتوي كلمة المرور على مسافات.");
+          break;
+
+        case "english_only":
+          setErrorMessage("يجب أن تحتوي كلمة المرور على أحرف إنجليزية فقط.");
           break;
       }
       return;
@@ -99,18 +111,18 @@ export default function ResetPasswordForm() {
           كلمة مرور جديدة
         </p>
 
-        <h2 className="mt-3 text-3xl font-black text-slate-950">
+        <h2 className="mt-2 text-2xl font-black text-slate-950 sm:mt-3 sm:text-3xl">
           حدّث كلمة المرور
         </h2>
 
-        <p className="mt-3 text-sm leading-7 text-slate-500">
+        <p className="mt-2 text-sm leading-7 text-slate-500 sm:mt-3">
           اختر كلمة مرور قوية لحماية حسابك ومساحة عمل مؤسستك.
         </p>
       </div>
 
       <form
         onSubmit={handleSubmit}
-        className="mt-8 space-y-5"
+        className="mt-6 space-y-4 sm:mt-8 sm:space-y-5"
       >
         <div>
           <label
@@ -125,13 +137,17 @@ export default function ResetPasswordForm() {
               id="password"
               type={showPassword ? "text" : "password"}
               autoComplete="new-password"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              enterKeyHint="next"
               required
               minLength={8}
               value={password}
               onChange={(event) =>
                 setPassword(event.target.value)
               }
-              className="h-12 w-full rounded-xl border border-slate-200 bg-white px-4 pl-12 text-left text-sm text-slate-900 outline-none transition focus:border-emerald-500 focus:ring-4 focus:ring-emerald-100"
+              className={passwordFieldCls}
               dir="ltr"
             />
 
@@ -146,7 +162,7 @@ export default function ResetPasswordForm() {
                   : "إظهار كلمة المرور"
               }
               aria-pressed={showPassword}
-              className="absolute left-3 top-1/2 inline-flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-lg text-slate-500 transition hover:bg-slate-100 hover:text-emerald-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+              className={toggleBtnCls}
             >
               {showPassword ? (
                 <EyeOff className="h-5 w-5" />
@@ -178,13 +194,17 @@ export default function ResetPasswordForm() {
                   : "password"
               }
               autoComplete="new-password"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              enterKeyHint="go"
               required
               minLength={8}
               value={confirmPassword}
               onChange={(event) =>
                 setConfirmPassword(event.target.value)
               }
-              className="h-12 w-full rounded-xl border border-slate-200 bg-white px-4 pl-12 text-left text-sm text-slate-900 outline-none transition focus:border-emerald-500 focus:ring-4 focus:ring-emerald-100"
+              className={passwordFieldCls}
               dir="ltr"
             />
 
@@ -201,7 +221,7 @@ export default function ResetPasswordForm() {
                   : "إظهار تأكيد كلمة المرور"
               }
               aria-pressed={showConfirmPassword}
-              className="absolute left-3 top-1/2 inline-flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-lg text-slate-500 transition hover:bg-slate-100 hover:text-emerald-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+              className={toggleBtnCls}
             >
               {showConfirmPassword ? (
                 <EyeOff className="h-5 w-5" />

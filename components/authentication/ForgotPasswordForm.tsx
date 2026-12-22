@@ -53,12 +53,12 @@ export default function ForgotPasswordForm() {
   if (isSubmitted) {
     return (
       <div className="mx-auto max-w-md">
-        <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-6">
+        <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-5 sm:p-6">
           <p className="text-sm font-bold text-emerald-800">
             تم إرسال رابط الاستعادة
           </p>
 
-          <h2 className="mt-3 text-2xl font-black text-slate-950">
+          <h2 className="mt-3 text-xl font-black text-slate-950 sm:text-2xl">
             تحقق من بريدك الإلكتروني
           </h2>
 
@@ -91,11 +91,11 @@ export default function ForgotPasswordForm() {
           استعادة الحساب
         </p>
 
-        <h2 className="mt-3 text-3xl font-black text-slate-950">
+        <h2 className="mt-2 text-2xl font-black text-slate-950 sm:mt-3 sm:text-3xl">
           نسيت كلمة المرور؟
         </h2>
 
-        <p className="mt-3 text-sm leading-7 text-slate-500">
+        <p className="mt-2 text-sm leading-7 text-slate-500 sm:mt-3">
           أدخل بريدك الإلكتروني وسنرسل لك رابطًا آمنًا
           لتحديث كلمة المرور.
         </p>
@@ -103,7 +103,7 @@ export default function ForgotPasswordForm() {
 
       <form
         onSubmit={handleSubmit}
-        className="mt-8 space-y-5"
+        className="mt-6 space-y-4 sm:mt-8 sm:space-y-5"
       >
         <div>
           <label
@@ -113,16 +113,22 @@ export default function ForgotPasswordForm() {
             البريد الإلكتروني
           </label>
 
+          {/* text-base (16px) كي لا يكبّر iOS الصفحة عند التركيز */}
           <input
             id="email"
             type="email"
+            inputMode="email"
             autoComplete="email"
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            enterKeyHint="send"
             required
             value={email}
             onChange={(event) =>
               setEmail(event.target.value)
             }
-            className="h-12 w-full rounded-xl border border-slate-200 bg-white px-4 text-left text-sm text-slate-900 outline-none transition focus:border-emerald-500 focus:ring-4 focus:ring-emerald-100"
+            className="h-12 w-full rounded-xl border border-slate-200 bg-white px-4 text-left text-base text-slate-900 outline-none transition focus:border-emerald-500 focus:ring-4 focus:ring-emerald-100"
             dir="ltr"
           />
         </div>
@@ -149,11 +155,10 @@ export default function ForgotPasswordForm() {
 
       <Link
         href="/login"
-        className="mt-7 block text-center text-sm font-bold text-emerald-700 hover:text-emerald-800"
+        className="mt-4 flex min-h-11 items-center justify-center text-sm font-bold text-emerald-700 hover:text-emerald-800 sm:mt-6"
       >
         العودة إلى تسجيل الدخول
       </Link>
     </div>
   );
 }
-

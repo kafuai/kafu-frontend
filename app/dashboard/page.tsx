@@ -127,10 +127,11 @@ function MetricValue({ metric, locale }: { metric: Metric<number>; locale: strin
   );
 }
 
+/* بطاقة الوصول السريع: صف أفقي مدمج على الجوال، وبطاقة عمودية من md فأعلى */
 const linkCardCls =
-  "group flex min-h-full flex-col overflow-hidden rounded-[24px] border border-[var(--border-default)] bg-[var(--surface)] shadow-[var(--shadow-small)] transition duration-200 hover:-translate-y-0.5 hover:border-[var(--brand-primary)] hover:shadow-[var(--shadow-medium)]";
+  "group flex flex-row items-center gap-4 overflow-hidden rounded-[20px] border border-[var(--border-default)] bg-[var(--surface)] p-4 shadow-[var(--shadow-small)] transition duration-200 active:scale-[0.99] md:min-h-full md:flex-col md:items-stretch md:gap-0 md:rounded-[24px] md:p-0 md:hover:-translate-y-0.5 md:hover:border-[var(--brand-primary)] md:hover:shadow-[var(--shadow-medium)]";
 const statCardCls =
-  "group relative overflow-hidden rounded-2xl border border-[var(--border-default)] bg-[var(--surface)] p-5 shadow-[var(--shadow-small)] transition duration-200 hover:-translate-y-0.5 hover:border-[var(--brand-primary)] hover:shadow-[var(--shadow-medium)]";
+  "group relative overflow-hidden rounded-2xl border border-[var(--border-default)] bg-[var(--surface)] p-4 shadow-[var(--shadow-small)] transition duration-200 last:col-span-2 sm:p-5 xl:last:col-span-1 md:hover:-translate-y-0.5 md:hover:border-[var(--brand-primary)] md:hover:shadow-[var(--shadow-medium)]";
 const labelCls = "text-xs font-black text-[var(--text-muted)]";
 
 export default function DashboardPage() {
@@ -218,6 +219,8 @@ export default function DashboardPage() {
   useEffect(() => {
     void Promise.resolve().then(() => load());
     const refreshAttendance = async () => {
+      // لا نستهلك بيانات الجوال والتبويب مخفي
+      if (document.visibilityState === "hidden") return;
       try {
         const response = await fetch("/api/attendance/today", { cache: "no-store" });
         if (!response.ok) throw new Error("attendance");
@@ -229,7 +232,17 @@ export default function DashboardPage() {
       }
     };
     const interval = window.setInterval(() => void refreshAttendance(), 30_000);
-    return () => window.clearInterval(interval);
+
+    // تحديث فوري عند الرجوع للتطبيق (الجوال يوقف التايمر في الخلفية)
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void refreshAttendance();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
   }, [load]);
 
   const Arrow = isArabic ? ArrowLeft : ArrowRight;
@@ -240,10 +253,10 @@ export default function DashboardPage() {
     return (
       <main
         dir={isArabic ? "rtl" : "ltr"}
-        className="min-h-[calc(100vh-64px)] bg-[var(--background)] px-4 py-5 text-[var(--text-primary)] sm:px-6 lg:px-8"
+        className="min-h-[calc(100dvh-64px)] bg-[var(--background)] px-4 py-4 text-[var(--text-primary)] sm:px-6 sm:py-5 lg:px-8"
       >
         <div className="mx-auto max-w-[1540px]">
-          <section className="rounded-[28px] border border-[var(--border-default)] bg-[var(--surface)] p-10 text-center shadow-[var(--shadow-small)]">
+          <section className="rounded-[24px] border border-[var(--border-default)] bg-[var(--surface)] p-8 text-center shadow-[var(--shadow-small)] sm:rounded-[28px] sm:p-10">
             <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--brand-subtle)]">
               <span className="h-5 w-5 animate-pulse rounded-full bg-[var(--brand-primary)]" />
             </div>
@@ -259,12 +272,12 @@ export default function DashboardPage() {
     return (
       <main
         dir={isArabic ? "rtl" : "ltr"}
-        className="min-h-[calc(100vh-64px)] bg-[var(--background)] px-4 py-5 text-[var(--text-primary)] sm:px-6 lg:px-8"
+        className="min-h-[calc(100dvh-64px)] bg-[var(--background)] px-4 py-4 text-[var(--text-primary)] sm:px-6 sm:py-5 lg:px-8"
       >
         <div className="mx-auto max-w-[1540px]">
           <section
             role="alert"
-            className="rounded-[28px] border border-amber-300 bg-amber-50 p-8 text-center text-amber-950 shadow-[var(--shadow-small)]"
+            className="rounded-[24px] border border-amber-300 bg-amber-50 p-6 text-center text-amber-950 shadow-[var(--shadow-small)] sm:rounded-[28px] sm:p-8"
           >
             <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-amber-100 text-lg font-black text-amber-800">!</div>
             <h2 className="mt-4 text-xl font-black">{copy.errorTitle}</h2>
@@ -272,7 +285,7 @@ export default function DashboardPage() {
             <button
               type="button"
               onClick={() => void load()}
-              className="mt-6 inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-[var(--text-primary)] px-6 text-sm font-black text-[var(--surface)] transition hover:opacity-90"
+              className="mt-6 inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-[var(--text-primary)] px-6 text-sm font-black text-[var(--surface)] transition hover:opacity-90 sm:w-auto sm:min-h-11"
             >
               <RefreshCw size={16} /> {copy.refresh}
             </button>
@@ -296,39 +309,47 @@ export default function DashboardPage() {
     { code: "PRF", href: "/profile", icon: <CircleUserRound size={20} />, title: copy.profile, desc: copy.profileDesc },
   ];
 
+  const personalRows = [
+    { l: copy.profile, v: shownName, wide: true },
+    { l: copy.job, v: person.employmentDataAvailable ? person.jobTitle || copy.unavailable : copy.unavailable },
+    { l: copy.department, v: person.employmentDataAvailable ? person.department || copy.unavailable : copy.unavailable },
+    { l: copy.employeeNumber, v: person.employmentDataAvailable ? person.employeeNumber || copy.unavailable : copy.unavailable, wide: true },
+  ];
+
   return (
     <main
       dir={isArabic ? "rtl" : "ltr"}
-      className="min-h-[calc(100vh-64px)] bg-[var(--background)] px-4 py-5 text-[var(--text-primary)] sm:px-6 lg:px-8"
+      className="min-h-[calc(100dvh-64px)] bg-[var(--background)] px-4 py-4 text-[var(--text-primary)] sm:px-6 sm:py-5 lg:px-8"
     >
       <div className="mx-auto max-w-[1540px]">
         {/* ------------------------------ Hero ------------------------------ */}
-        <section className="relative overflow-hidden rounded-[28px] border border-[var(--border-default)] bg-[var(--surface)] shadow-[var(--shadow-small)]">
+        <section className="relative overflow-hidden rounded-[24px] border border-[var(--border-default)] bg-[var(--surface)] shadow-[var(--shadow-small)] sm:rounded-[28px]">
           <div className="absolute inset-y-0 start-0 w-1 bg-[var(--brand-primary)]" />
-          <div className="grid gap-6 px-6 py-7 md:px-8 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center lg:py-8">
+          <div className="grid gap-6 px-5 py-5 sm:px-6 sm:py-7 md:px-8 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center lg:py-8">
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="inline-flex items-center gap-2 rounded-full border border-[var(--border-default)] bg-[var(--brand-subtle)] px-3 py-1.5 text-[11px] font-black text-[var(--brand-primary)]">
                   <span className="h-2 w-2 rounded-full bg-[var(--brand-primary)]" />
                   {copy.badge}
                 </span>
-                <span className="rounded-full border border-[var(--border-default)] bg-[var(--surface-muted)] px-3 py-1.5 text-[11px] font-bold text-[var(--text-secondary)]">
+                <span className="hidden rounded-full border border-[var(--border-default)] bg-[var(--surface-muted)] px-3 py-1.5 text-[11px] font-bold text-[var(--text-secondary)] sm:inline-flex">
                   {copy.badgeSub}
                 </span>
               </div>
 
-              <p className="mt-4 text-sm font-black text-[var(--brand-primary)]">
+              <p className="mt-4 break-words text-sm font-black text-[var(--brand-primary)]">
                 {copy.welcome}، {shownName}
               </p>
-              <h1 className="mt-1 text-3xl font-black tracking-tight md:text-4xl">{copy.title}</h1>
-              <p className="mt-3 max-w-4xl text-sm leading-7 text-[var(--text-secondary)] md:text-base md:leading-8">
+              <h1 className="mt-1 text-2xl font-black tracking-tight sm:text-3xl md:text-4xl">{copy.title}</h1>
+              <p className="mt-2 max-w-4xl text-sm leading-7 text-[var(--text-secondary)] sm:mt-3 md:text-base md:leading-8">
                 {copy.subtitle}
               </p>
             </div>
 
+            {/* على الجوال الملف الشخصي موجود في القائمة وفي الوصول السريع */}
             <Link
               href="/profile"
-              className="inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-[var(--border-default)] bg-[var(--surface)] px-5 text-sm font-black text-[var(--text-secondary)] transition hover:border-[var(--brand-primary)] hover:bg-[var(--brand-subtle)]"
+              className="hidden h-11 items-center justify-center gap-2 rounded-xl border border-[var(--border-default)] bg-[var(--surface)] px-5 text-sm font-black text-[var(--text-secondary)] transition hover:border-[var(--brand-primary)] hover:bg-[var(--brand-subtle)] sm:inline-flex"
             >
               <CircleUserRound size={18} />
               {copy.profile}
@@ -338,41 +359,15 @@ export default function DashboardPage() {
         </section>
 
         {/* ------------------------ Personal + Attendance ------------------------ */}
-        <section className="mt-5 grid gap-5 lg:grid-cols-2">
-          <article className="overflow-hidden rounded-[24px] border border-[var(--border-default)] bg-[var(--surface)] shadow-[var(--shadow-small)]">
-            <div className="flex items-center justify-between border-b border-[var(--border-default)] bg-[var(--surface-muted)] px-5 py-4">
-              <h2 className="text-sm font-black">{copy.personalTitle}</h2>
-              <CircleUserRound size={18} className="text-[var(--brand-primary)]" />
-            </div>
-            <div className="p-5">
-              {!person.profileDataAvailable && (
-                <p className="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-bold text-amber-800">
-                  {copy.noProfile}
-                </p>
-              )}
-              <dl className="grid gap-3 sm:grid-cols-2">
-                {[
-                  { l: copy.profile, v: shownName },
-                  { l: copy.job, v: person.employmentDataAvailable ? person.jobTitle || copy.unavailable : copy.unavailable },
-                  { l: copy.department, v: person.employmentDataAvailable ? person.department || copy.unavailable : copy.unavailable },
-                  { l: copy.employeeNumber, v: person.employmentDataAvailable ? person.employeeNumber || copy.unavailable : copy.unavailable },
-                ].map((row) => (
-                  <div key={row.l} className="rounded-2xl border border-[var(--border-default)] bg-[var(--surface-muted)] p-4">
-                    <dt className={labelCls}>{row.l}</dt>
-                    <dd className="mt-2 break-words font-black">{row.v}</dd>
-                  </div>
-                ))}
-              </dl>
-            </div>
-          </article>
-
-          <article className="flex flex-col overflow-hidden rounded-[24px] border border-[var(--border-default)] bg-[var(--surface)] shadow-[var(--shadow-small)]">
-            <div className="flex items-center justify-between border-b border-[var(--border-default)] bg-[var(--surface-muted)] px-5 py-4">
+        <section className="mt-4 grid gap-4 sm:mt-5 sm:gap-5 lg:grid-cols-2">
+          {/* الحضور أولًا على الجوال لأنه أهم إجراء يومي */}
+          <article className="order-first flex flex-col overflow-hidden rounded-[20px] border border-[var(--border-default)] bg-[var(--surface)] shadow-[var(--shadow-small)] sm:rounded-[24px] lg:order-last">
+            <div className="flex items-center justify-between border-b border-[var(--border-default)] bg-[var(--surface-muted)] px-4 py-3.5 sm:px-5 sm:py-4">
               <h2 className="text-sm font-black">{copy.attendanceTitle}</h2>
               <Activity size={18} className="text-[var(--brand-primary)]" />
             </div>
 
-            <div className="flex flex-1 flex-col p-5">
+            <div className="flex flex-1 flex-col p-4 sm:p-5">
               {attendanceState === "loading" && (
                 <div aria-busy="true" className="space-y-4">
                   <div className="h-6 w-48 animate-pulse rounded-lg bg-[var(--surface-muted)]" />
@@ -402,16 +397,16 @@ export default function DashboardPage() {
                   {attView ? (
                     <>
                       <p className="mt-1 text-xs font-bold text-[var(--text-secondary)]">
-                       {attendance?.current? copy.shift: attendance?.recent? copy.recentShift: attendance?.next? copy.nextShift: copy.shift}: {attView.shiftName}
+                        {attendance?.current ? copy.shift : attendance?.recent ? copy.recentShift : attendance?.next ? copy.nextShift : copy.shift}: {attView.shiftName}
                       </p>
-                      <div className="mt-4 grid grid-cols-2 gap-3">
-                        <div className="rounded-2xl border border-[var(--border-default)] bg-[var(--surface-muted)] p-4">
+                      <div className="mt-4 grid grid-cols-2 gap-2.5 sm:gap-3">
+                        <div className="rounded-2xl border border-[var(--border-default)] bg-[var(--surface-muted)] p-3.5 sm:p-4">
                           <p className={labelCls}>{copy.checkIn}</p>
-                          <p className="mt-2 font-black">{formatTime(attView.checkIn, locale, attView.timezone)}</p>
+                          <p className="mt-2 font-black tabular-nums">{formatTime(attView.checkIn, locale, attView.timezone)}</p>
                         </div>
-                        <div className="rounded-2xl border border-[var(--border-default)] bg-[var(--surface-muted)] p-4">
+                        <div className="rounded-2xl border border-[var(--border-default)] bg-[var(--surface-muted)] p-3.5 sm:p-4">
                           <p className={labelCls}>{copy.checkOut}</p>
-                          <p className="mt-2 font-black">{formatTime(attView.checkOut, locale, attView.timezone)}</p>
+                          <p className="mt-2 font-black tabular-nums">{formatTime(attView.checkOut, locale, attView.timezone)}</p>
                         </div>
                       </div>
                       {showCheckoutHint && (
@@ -431,7 +426,7 @@ export default function DashboardPage() {
               <div className="mt-auto pt-5">
                 <Link
                   href="/attendance"
-                  className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-[var(--brand-primary)] px-5 text-sm font-black text-white transition hover:opacity-90"
+                  className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[var(--brand-primary)] px-5 text-sm font-black text-white transition hover:opacity-90 active:opacity-80 sm:h-11 sm:w-auto"
                 >
                   {copy.openAttendance}
                   <Arrow size={16} />
@@ -439,29 +434,55 @@ export default function DashboardPage() {
               </div>
             </div>
           </article>
+
+          <article className="overflow-hidden rounded-[20px] border border-[var(--border-default)] bg-[var(--surface)] shadow-[var(--shadow-small)] sm:rounded-[24px]">
+            <div className="flex items-center justify-between border-b border-[var(--border-default)] bg-[var(--surface-muted)] px-4 py-3.5 sm:px-5 sm:py-4">
+              <h2 className="text-sm font-black">{copy.personalTitle}</h2>
+              <CircleUserRound size={18} className="text-[var(--brand-primary)]" />
+            </div>
+            <div className="p-4 sm:p-5">
+              {!person.profileDataAvailable && (
+                <p className="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-bold text-amber-800">
+                  {copy.noProfile}
+                </p>
+              )}
+              <dl className="grid grid-cols-2 gap-2.5 sm:gap-3">
+                {personalRows.map((row) => (
+                  <div
+                    key={row.l}
+                    className={`min-w-0 rounded-2xl border border-[var(--border-default)] bg-[var(--surface-muted)] p-3.5 sm:p-4 ${row.wide ? "col-span-2" : ""}`}
+                  >
+                    <dt className={labelCls}>{row.l}</dt>
+                    <dd className="mt-1.5 break-words text-sm font-black sm:mt-2 sm:text-base">{row.v}</dd>
+                  </div>
+                ))}
+              </dl>
+            </div>
+          </article>
         </section>
 
         {/* ----------------------------- Quick links ----------------------------- */}
-        <section className="mt-8">
-          <div className="mb-5">
+        <section className="mt-6 sm:mt-8">
+          <div className="mb-4 sm:mb-5">
             <p className="text-xs font-black text-[var(--brand-primary)]">QUICK ACCESS</p>
-            <h2 className="mt-2 text-2xl font-black tracking-tight md:text-3xl">{copy.linksTitle}</h2>
+            <h2 className="mt-1.5 text-xl font-black tracking-tight sm:mt-2 sm:text-2xl md:text-3xl">{copy.linksTitle}</h2>
           </div>
 
-          <div className="grid gap-4 md:grid-cols-3">
+          <div className="grid gap-3 sm:gap-4 md:grid-cols-3">
             {quickLinks.map((l) => (
               <Link key={l.code} href={l.href} className={linkCardCls}>
-                <div className="flex items-start justify-between gap-4 border-b border-[var(--border-default)] bg-[var(--surface-muted)] px-5 py-4">
+                <div className="flex shrink-0 items-start justify-between gap-4 md:border-b md:border-[var(--border-default)] md:bg-[var(--surface-muted)] md:px-5 md:py-4">
                   <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[var(--brand-primary)] text-white shadow-sm">
                     {l.icon}
                   </div>
-                  <span className="text-[10px] font-black text-[var(--text-muted)]">{l.code}</span>
+                  <span className="hidden text-[10px] font-black text-[var(--text-muted)] md:inline">{l.code}</span>
                 </div>
-                <div className="flex flex-1 flex-col p-5">
-                  <h3 className="text-lg font-black tracking-tight">{l.title}</h3>
-                  <p className="mt-2 text-sm leading-7 text-[var(--text-secondary)]">{l.desc}</p>
-                  <Arrow className="mt-4 text-[var(--brand-primary)] transition group-hover:translate-x-0.5" size={17} />
+                <div className="flex min-w-0 flex-1 flex-col md:p-5">
+                  <h3 className="text-base font-black tracking-tight md:text-lg">{l.title}</h3>
+                  <p className="mt-1 line-clamp-2 text-sm leading-6 text-[var(--text-secondary)] md:mt-2 md:line-clamp-none md:leading-7">{l.desc}</p>
+                  <Arrow className="mt-4 hidden text-[var(--brand-primary)] transition group-hover:translate-x-0.5 md:block" size={17} />
                 </div>
+                <Arrow className="shrink-0 text-[var(--text-muted)] md:hidden" size={18} />
               </Link>
             ))}
           </div>
@@ -469,16 +490,16 @@ export default function DashboardPage() {
 
         {/* ------------------------------ Owner ------------------------------ */}
         {roleIsOwner && data.owner && (
-          <section className="mt-8 border-t border-[var(--border-default)] pt-8">
-            <div className="mb-5">
+          <section className="mt-6 border-t border-[var(--border-default)] pt-6 sm:mt-8 sm:pt-8">
+            <div className="mb-4 sm:mb-5">
               <p className="text-xs font-black text-[var(--brand-primary)]">ORGANIZATION</p>
-              <h2 className="mt-2 text-2xl font-black tracking-tight md:text-3xl">{copy.ownerTitle}</h2>
+              <h2 className="mt-1.5 text-xl font-black tracking-tight sm:mt-2 sm:text-2xl md:text-3xl">{copy.ownerTitle}</h2>
             </div>
 
-            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+            <div className="grid grid-cols-2 gap-3 xl:grid-cols-3">
               <article className={statCardCls}>
                 <div className="absolute inset-x-0 top-0 h-0.5 origin-start scale-x-0 bg-[var(--brand-primary)] transition-transform duration-200 group-hover:scale-x-100" />
-                <div className="flex items-start justify-between gap-4">
+                <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
                     <p className={labelCls}>{copy.activeEmployees}</p>
                     <MetricValue metric={data.owner.activeEmployees} locale={locale} />
@@ -487,8 +508,8 @@ export default function DashboardPage() {
                     <UsersRound size={17} />
                   </span>
                 </div>
-                <div className="mt-4 border-t border-[var(--border-default)] pt-3">
-                  <Link href="/payroll/employees" className="inline-flex items-center gap-1 text-xs font-black text-[var(--brand-primary)]">
+                <div className="mt-3 border-t border-[var(--border-default)] pt-3 sm:mt-4">
+                  <Link href="/payroll/employees" className="inline-flex min-h-8 items-center gap-1 text-xs font-black text-[var(--brand-primary)]">
                     {copy.activeEmployees} <Arrow size={14} />
                   </Link>
                 </div>
@@ -496,7 +517,7 @@ export default function DashboardPage() {
 
               <article className={statCardCls}>
                 <div className="absolute inset-x-0 top-0 h-0.5 origin-start scale-x-0 bg-[var(--brand-primary)] transition-transform duration-200 group-hover:scale-x-100" />
-                <div className="flex items-start justify-between gap-4">
+                <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
                     <p className={labelCls}>{copy.late}</p>
                     <MetricValue metric={data.owner.lateEmployees} locale={locale} />
@@ -505,8 +526,8 @@ export default function DashboardPage() {
                     <Clock3 size={17} />
                   </span>
                 </div>
-                <div className="mt-4 border-t border-[var(--border-default)] pt-3">
-                  <Link href="/attendance/dashboard" className="inline-flex items-center gap-1 text-xs font-black text-[var(--brand-primary)]">
+                <div className="mt-3 border-t border-[var(--border-default)] pt-3 sm:mt-4">
+                  <Link href="/attendance/dashboard" className="inline-flex min-h-8 items-center gap-1 text-xs font-black text-[var(--brand-primary)]">
                     {copy.attendance} <Arrow size={14} />
                   </Link>
                 </div>
@@ -514,7 +535,7 @@ export default function DashboardPage() {
 
               <article className={statCardCls}>
                 <div className="absolute inset-x-0 top-0 h-0.5 origin-start scale-x-0 bg-[var(--brand-primary)] transition-transform duration-200 group-hover:scale-x-100" />
-                <div className="flex items-start justify-between gap-4">
+                <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
                     <p className={labelCls}>{copy.pending}</p>
                     <MetricValue metric={data.owner.pendingRequests} locale={locale} />
@@ -523,20 +544,20 @@ export default function DashboardPage() {
                     <FileText size={17} />
                   </span>
                 </div>
-                <div className="mt-4 border-t border-[var(--border-default)] pt-3">
-                  <Link href="/employee-experience/requests" className="inline-flex items-center gap-1 text-xs font-black text-[var(--brand-primary)]">
+                <div className="mt-3 border-t border-[var(--border-default)] pt-3 sm:mt-4">
+                  <Link href="/employee-experience/requests" className="inline-flex min-h-8 items-center gap-1 text-xs font-black text-[var(--brand-primary)]">
                     {copy.requests} <Arrow size={14} />
                   </Link>
                 </div>
               </article>
             </div>
 
-            <article className="mt-5 overflow-hidden rounded-[24px] border border-[var(--border-default)] bg-[var(--surface)] shadow-[var(--shadow-small)]">
-              <div className="flex items-center justify-between border-b border-[var(--border-default)] bg-[var(--surface-muted)] px-5 py-4">
+            <article className="mt-4 overflow-hidden rounded-[20px] border border-[var(--border-default)] bg-[var(--surface)] shadow-[var(--shadow-small)] sm:mt-5 sm:rounded-[24px]">
+              <div className="flex items-center justify-between border-b border-[var(--border-default)] bg-[var(--surface-muted)] px-4 py-3.5 sm:px-5 sm:py-4">
                 <h3 className="text-sm font-black">{copy.payrollTitle}</h3>
               </div>
 
-              <div className="p-5">
+              <div className="p-4 sm:p-5">
                 {data.owner.payrollPeriods.status === "unavailable" ? (
                   <p className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-bold text-amber-800">
                     {data.owner.payrollPeriods.reason}
@@ -553,7 +574,7 @@ export default function DashboardPage() {
                           className="rounded-2xl border border-[var(--border-default)] bg-[var(--surface-muted)] p-4"
                         >
                           <p className="font-black">{formatDate(period.periodStart, locale)}</p>
-                          <p className="mt-1 text-[11px] font-bold text-[var(--text-secondary)]" dir="ltr">
+                          <p className="mt-1 break-words text-[11px] font-bold text-[var(--text-secondary)]" dir="ltr">
                             {copy.period}: {period.periodStart} – {period.periodEnd}
                           </p>
                           <p className="mt-3 text-sm font-black">
@@ -584,7 +605,7 @@ export default function DashboardPage() {
                           )}
 
                           {period.state !== "not_created" && (
-                            <Link href="/payroll/runs" className="mt-3 inline-flex items-center gap-1 text-xs font-black text-[var(--brand-primary)]">
+                            <Link href="/payroll/runs" className="mt-3 inline-flex min-h-9 items-center gap-1 text-xs font-black text-[var(--brand-primary)]">
                               {copy.payrollTitle} <Arrow size={14} />
                             </Link>
                           )}

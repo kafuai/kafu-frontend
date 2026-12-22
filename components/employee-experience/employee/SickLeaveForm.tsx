@@ -4,6 +4,10 @@ import { SickFormState } from "./types";
 
 const SICK_MAX_BYTES = 4 * 1024 * 1024;
 
+/* text-base على الجوال (16px) كي لا يكبّر iOS الصفحة عند التركيز */
+const fieldCls =
+  "mt-1 block w-full min-w-0 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-2.5 text-base outline-none focus:border-[var(--brand-primary)] focus:bg-white sm:py-2 sm:text-xs";
+
 export default function SickLeaveForm({
   isArabic,
   state,
@@ -125,25 +129,27 @@ export default function SickLeaveForm({
         {t.type}
       </span>
 
-      <div className="grid grid-cols-2 gap-2">
-        <label className="block text-[11px] font-medium text-slate-600">
+      <div className="grid grid-cols-1 gap-2 min-[420px]:grid-cols-2">
+        <label className="block min-w-0 text-[11px] font-medium text-slate-600">
           {t.start}
           <input
             type="date"
+            dir="ltr"
             value={startDate}
             min={minStart}
             onChange={(e) => setStartDate(e.target.value)}
-            className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs outline-none focus:border-[var(--brand-primary)] focus:bg-white"
+            className={fieldCls}
           />
         </label>
-        <label className="block text-[11px] font-medium text-slate-600">
+        <label className="block min-w-0 text-[11px] font-medium text-slate-600">
           {t.end}
           <input
             type="date"
+            dir="ltr"
             value={endDate}
             min={startDate || undefined}
             onChange={(e) => setEndDate(e.target.value)}
-            className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs outline-none focus:border-[var(--brand-primary)] focus:bg-white"
+            className={fieldCls}
           />
         </label>
       </div>
@@ -154,7 +160,7 @@ export default function SickLeaveForm({
           onDragOver={handleDragOver}
           onDragLeave={handleDragLeave}
           onDrop={handleDrop}
-          className={`flex cursor-pointer flex-col items-center justify-center gap-0.5 rounded-xl border-2 border-dashed px-3 py-4 text-center transition ${
+          className={`flex min-h-20 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-xl border-2 border-dashed px-3 py-4 text-center transition ${
             isDragging
               ? "border-[var(--brand-primary)] bg-[var(--brand-subtle)]"
               : "border-slate-200 bg-slate-50 hover:border-[var(--brand-primary)] hover:bg-white"
@@ -184,7 +190,7 @@ export default function SickLeaveForm({
           type="button"
           onClick={submit}
           disabled={!canSubmit}
-          className="flex-1 rounded-xl bg-[var(--brand-primary)] px-3 py-2 text-xs font-semibold text-white transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
+          className="min-h-11 flex-1 rounded-xl bg-[var(--brand-primary)] px-3 py-2 text-sm font-semibold text-white transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40 sm:min-h-0 sm:text-xs"
         >
           {submitting ? t.sending : t.submit}
         </button>
@@ -192,7 +198,7 @@ export default function SickLeaveForm({
           type="button"
           onClick={onCancel}
           disabled={submitting}
-          className="rounded-xl border border-slate-200 px-3 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50 disabled:opacity-40"
+          className="min-h-11 rounded-xl border border-slate-200 px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-50 disabled:opacity-40 sm:min-h-0 sm:px-3 sm:text-xs"
         >
           {t.cancel}
         </button>

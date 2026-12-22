@@ -13,14 +13,16 @@ import {
 
 const TYPES = ["missed_check_in", "missed_check_out", "time_change", "dispute_late", "dispute_absence", "excuse"] as const;
 const OPEN_PROPOSAL = ["needs_review", "in_review", "needs_extra_approval", "apply_failed"];
+const FIXABLE_STATUSES = ["late", "early_leave", "late_early_leave", "incomplete", "possible_absence", "absent_confirmed"];
 
 const labelCls = "block text-xs font-black text-[var(--text-secondary)]";
+/* text-base على الجوال (16px) كي لا يكبّر iOS الصفحة عند التركيز على الحقل */
 const inputCls =
-  "mt-1 block h-11 w-full rounded-xl border border-[var(--border-default)] bg-[var(--background)] px-3 text-sm font-bold text-[var(--text-primary)] outline-none transition placeholder:text-[var(--text-muted)] focus:border-[var(--brand-primary)] focus:bg-[var(--surface)]";
+  "mt-1 block h-12 w-full rounded-xl border border-[var(--border-default)] bg-[var(--background)] px-3 text-base font-bold text-[var(--text-primary)] outline-none transition placeholder:text-[var(--text-muted)] focus:border-[var(--brand-primary)] focus:bg-[var(--surface)] sm:h-11 sm:text-sm";
 const primaryBtn =
-  "inline-flex h-12 items-center justify-center gap-2 rounded-xl bg-[var(--brand-primary)] px-6 text-sm font-black text-white transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50";
+  "inline-flex h-14 items-center justify-center gap-2 rounded-xl bg-[var(--brand-primary)] px-4 text-sm font-black text-white transition hover:opacity-90 active:opacity-80 disabled:cursor-not-allowed disabled:opacity-50 sm:h-12 sm:px-6";
 const secondaryBtn =
-  "inline-flex h-12 items-center justify-center gap-2 rounded-xl border border-[var(--border-default)] bg-[var(--surface)] px-6 text-sm font-black text-[var(--text-secondary)] transition hover:border-[var(--brand-primary)] hover:bg-[var(--brand-subtle)] disabled:cursor-not-allowed disabled:opacity-50";
+  "inline-flex h-14 items-center justify-center gap-2 rounded-xl border border-[var(--border-default)] bg-[var(--surface)] px-4 text-sm font-black text-[var(--text-secondary)] transition hover:border-[var(--brand-primary)] hover:bg-[var(--brand-subtle)] active:bg-[var(--brand-subtle)] disabled:cursor-not-allowed disabled:opacity-50 sm:h-12 sm:px-6";
 
 function getPosition(): Promise<GeolocationPosition | null> {
   return new Promise((resolve) => {
@@ -192,53 +194,64 @@ export default function AttendancePage() {
   }, [month]);
 
   const load = useCallback(async () => {
-  try {
-    const [todayResult, rec, props, corr] = await Promise.allSettled([
-      api("/api/attendance/today"),
-      range.future
-        ? Promise.resolve({ data: [] })
-        : api(`/api/attendance/my?from=${range.from}&to=${range.to}`),
-      api("/api/attendance/proposals"),
-      api("/api/attendance/corrections"),
-    ]);
+    try {
+      const [todayResult, rec, props, corr] = await Promise.allSettled([
+        api("/api/attendance/today"),
+        range.future
+          ? Promise.resolve({ data: [] })
+          : api(`/api/attendance/my?from=${range.from}&to=${range.to}`),
+        api("/api/attendance/proposals"),
+        api("/api/attendance/corrections"),
+      ]);
 
-    if (todayResult.status === "rejected") throw todayResult.reason;
-    if (rec.status === "rejected") throw rec.reason;
+      if (todayResult.status === "rejected") throw todayResult.reason;
+      if (rec.status === "rejected") throw rec.reason;
 
-    const t = todayResult.value;
-    const uid = t.userId as string;
+      const t = todayResult.value;
+      const uid = t.userId as string;
 
-    setToday(t);
-    setRecords((rec.value as any).data ?? []);
+      setToday(t);
+      setRecords((rec.value as any).data ?? []);
 
-    // حتى لو كان المستخدم owner: نعرض له سجلّه هو فقط
-    if (props.status === "fulfilled") {
-      setProposals(
-        ((props.value as any).data ?? []).filter(
-          (p: any) => p.user_id === uid
-        )
-      );
+      // حتى لو كان المستخدم owner: نعرض له سجلّه هو فقط
+      if (props.status === "fulfilled") {
+        setProposals(
+          ((props.value as any).data ?? []).filter(
+            (p: any) => p.user_id === uid
+          )
+        );
+      }
+
+      if (corr.status === "fulfilled") {
+        setFixes(
+          ((corr.value as any).data ?? []).filter(
+            (c: any) => c.user_id === uid
+          )
+        );
+      }
+
+      setState("loaded");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Error");
+      setState("error");
     }
-
-    if (corr.status === "fulfilled") {
-      setFixes(
-        ((corr.value as any).data ?? []).filter(
-          (c: any) => c.user_id === uid
-        )
-      );
-    }
-
-    setState("loaded");
-  } catch (e) {
-    setError(e instanceof Error ? e.message : "Error");
-    setState("error");
-  }
-}, [range.from, range.to, range.future]);
+  }, [range.from, range.to, range.future]);
 
   useEffect(() => {
     void load();
-    const i = setInterval(() => void load(), 30_000);
-    return () => clearInterval(i);
+    // لا نحدّث والتبويب مخفي (توفير بطارية/بيانات الجوال)
+    const i = setInterval(() => {
+      if (document.visibilityState === "visible") void load();
+    }, 30_000);
+    // تحديث فوري عند الرجوع للتطبيق (الجوال يوقف التايمر بالخلفية)
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void load();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      clearInterval(i);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
   }, [load]);
 
   useEffect(() => {
@@ -257,6 +270,16 @@ export default function AttendancePage() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
+  // منع تمرير الصفحة خلف النوافذ
+  useEffect(() => {
+    if (!confirmOut && !fixOpen) return;
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = prev;
+    };
+  }, [confirmOut, fixOpen]);
+
   /* ----------------------------- clock actions ----------------------------- */
 
   async function clock(eventType: "check_in" | "check_out") {
@@ -264,26 +287,26 @@ export default function AttendancePage() {
     setMsg(null);
     try {
       // نفس المفتاح عند إعادة المحاولة بعد انقطاع الشبكة، ويُصفَّر عند النجاح 
-    if (!keyRef.current) {
-      const bytes = new Uint8Array(16);
-      crypto.getRandomValues(bytes);
+      if (!keyRef.current) {
+        const bytes = new Uint8Array(16);
+        crypto.getRandomValues(bytes);
 
-      // Set UUID version 4 and variant bits
-      bytes[6] = (bytes[6] & 0x0f) | 0x40;
-      bytes[8] = (bytes[8] & 0x3f) | 0x80;
+        // Set UUID version 4 and variant bits
+        bytes[6] = (bytes[6] & 0x0f) | 0x40;
+        bytes[8] = (bytes[8] & 0x3f) | 0x80;
 
-      const hex = Array.from(bytes, (byte) =>
-        byte.toString(16).padStart(2, "0")
-      ).join("");
+        const hex = Array.from(bytes, (byte) =>
+          byte.toString(16).padStart(2, "0")
+        ).join("");
 
-      keyRef.current = [
-        hex.slice(0, 8),
-        hex.slice(8, 12),
-        hex.slice(12, 16),
-        hex.slice(16, 20),
-        hex.slice(20, 32),
-      ].join("-");
-    }
+        keyRef.current = [
+          hex.slice(0, 8),
+          hex.slice(8, 12),
+          hex.slice(12, 16),
+          hex.slice(16, 20),
+          hex.slice(20, 32),
+        ].join("-");
+      }
 
       let coords: { latitude?: number; longitude?: number; accuracy?: number } = {};
       const target =
@@ -309,7 +332,7 @@ export default function AttendancePage() {
     }
   }
 
-    function requestCheckOut() {
+  function requestCheckOut() {
     const cur = today?.current;
     // تأكيد الانصراف المبكر يخص الوردية الجارية فقط. بعد نهاية الوردية يُسجَّل الانصراف مباشرة.
     if (today?.checkoutTarget === "current" && cur) {
@@ -334,15 +357,15 @@ export default function AttendancePage() {
     setFixOpen(true);
   }
 
+  function hasApprovedDeduction(date: string) {
+    return proposals.some(
+      (p) =>
+        p.incident_date === date &&
+        p.status === "approved"
+    );
+  }
 
-function hasApprovedDeduction(date: string) {
-  return proposals.some(
-    (p) =>
-      p.incident_date === date &&
-      p.status === "approved"
-  );
-}
-
+  const canFixRecord = (r: any) => FIXABLE_STATUSES.includes(r.status) && !hasApprovedDeduction(r.date);
 
   const needsIn = fx.type === "missed_check_in" || fx.type === "time_change";
   const needsOut = fx.type === "missed_check_out" || fx.type === "time_change";
@@ -421,31 +444,34 @@ function hasApprovedDeduction(date: string) {
         ? "border-blue-200 bg-blue-50 text-blue-800"
         : "border-rose-200 bg-rose-50 text-rose-700";
 
+  const fixBtnCls =
+    "inline-flex min-h-10 items-center justify-center gap-x-1.5 whitespace-nowrap rounded-lg border border-[var(--border-default)] bg-[var(--surface)] px-3 py-2 text-xs font-black text-[var(--brand-primary)] transition hover:border-[var(--brand-primary)] hover:bg-[var(--brand-subtle)] active:bg-[var(--brand-subtle)]";
+
   return (
     <main
       dir={isArabic ? "rtl" : "ltr"}
-      className="min-h-[calc(100vh-64px)] bg-[var(--background)] px-4 py-5 text-[var(--text-primary)] sm:px-6 lg:px-8"
+      className="min-h-[calc(100dvh-64px)] bg-[var(--background)] px-4 py-4 text-[var(--text-primary)] sm:px-6 sm:py-5 lg:px-8"
     >
       <div className="mx-auto max-w-[1540px]">
         {/* ------------------------------ Hero ------------------------------ */}
-        <section className="relative overflow-hidden rounded-[28px] border border-[var(--border-default)] bg-[var(--surface)] shadow-[var(--shadow-small)]">
+        <section className="relative overflow-hidden rounded-[24px] border border-[var(--border-default)] bg-[var(--surface)] shadow-[var(--shadow-small)] sm:rounded-[28px]">
           <div className="absolute inset-y-0 start-0 w-1 bg-[var(--brand-primary)]" />
-          <div className="grid gap-6 px-6 py-7 md:px-8 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center lg:py-8">
+          <div className="grid gap-6 px-5 py-5 sm:px-6 sm:py-7 md:px-8 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center lg:py-8">
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="inline-flex items-center gap-2 rounded-full border border-[var(--border-default)] bg-[var(--brand-subtle)] px-3 py-1.5 text-[11px] font-black text-[var(--brand-primary)]">
                   <span className="h-2 w-2 rounded-full bg-[var(--brand-primary)]" />
                   {copy.badge}
                 </span>
-                <span className="rounded-full border border-[var(--border-default)] bg-[var(--surface-muted)] px-3 py-1.5 text-[11px] font-bold text-[var(--text-secondary)]">
+                <span className="hidden rounded-full border border-[var(--border-default)] bg-[var(--surface-muted)] px-3 py-1.5 text-[11px] font-bold text-[var(--text-secondary)] sm:inline-flex">
                   {copy.badgeSub}
                 </span>
               </div>
-              <h1 className="mt-4 text-3xl font-black tracking-tight md:text-4xl">{copy.heroTitle}</h1>
-              <p className="mt-3 max-w-4xl text-sm leading-7 text-[var(--text-secondary)] md:text-base md:leading-8">
+              <h1 className="mt-3 text-2xl font-black tracking-tight sm:mt-4 sm:text-3xl md:text-4xl">{copy.heroTitle}</h1>
+              <p className="mt-2 max-w-4xl text-sm leading-7 text-[var(--text-secondary)] sm:mt-3 md:text-base md:leading-8">
                 {copy.heroText}
               </p>
-              <div className="mt-5 flex flex-wrap gap-2">
+              <div className="mt-5 hidden flex-wrap gap-2 sm:flex">
                 {copy.chips.map((chip) => (
                   <span key={chip} className="rounded-lg bg-[var(--surface-muted)] px-3 py-2 text-xs font-bold text-[var(--text-secondary)]">
                     {chip}
@@ -463,7 +489,7 @@ function hasApprovedDeduction(date: string) {
         )}
 
         {state === "loading" && (
-          <section className="mt-5 rounded-[28px] border border-[var(--border-default)] bg-[var(--surface)] p-10 text-center shadow-[var(--shadow-small)]">
+          <section className="mt-4 rounded-[24px] border border-[var(--border-default)] bg-[var(--surface)] p-8 text-center shadow-[var(--shadow-small)] sm:mt-5 sm:rounded-[28px] sm:p-10">
             <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--brand-subtle)]">
               <span className="h-5 w-5 animate-pulse rounded-full bg-[var(--brand-primary)]" />
             </div>
@@ -473,14 +499,14 @@ function hasApprovedDeduction(date: string) {
         )}
 
         {state === "error" && (
-          <section className="mt-5 rounded-[28px] border border-amber-300 bg-amber-50 p-8 text-center text-amber-950 shadow-[var(--shadow-small)]">
+          <section className="mt-4 rounded-[24px] border border-amber-300 bg-amber-50 p-6 text-center text-amber-950 shadow-[var(--shadow-small)] sm:mt-5 sm:rounded-[28px] sm:p-8">
             <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-amber-100 text-lg font-black text-amber-800">!</div>
             <h2 className="mt-4 text-xl font-black">{copy.errorTitle}</h2>
             <p className="mx-auto mt-3 max-w-2xl text-sm leading-7">{error}</p>
             <button
               type="button"
               onClick={() => { setState("loading"); void load(); }}
-              className="mt-6 inline-flex min-h-11 items-center justify-center rounded-xl bg-[var(--text-primary)] px-6 text-sm font-black text-[var(--surface)] transition hover:opacity-90"
+              className="mt-6 inline-flex min-h-12 w-full items-center justify-center rounded-xl bg-[var(--text-primary)] px-6 text-sm font-black text-[var(--surface)] transition hover:opacity-90 sm:min-h-11 sm:w-auto"
             >
               {copy.retry}
             </button>
@@ -490,44 +516,80 @@ function hasApprovedDeduction(date: string) {
         {state === "loaded" && today && (
           <>
             {/* --------------------------- Today / clock --------------------------- */}
-            <section className="mt-5 overflow-hidden rounded-[24px] border border-[var(--border-default)] bg-[var(--surface)] shadow-[var(--shadow-small)]">
-              <div className="flex items-center gap-2 border-b border-[var(--border-default)] bg-[var(--surface-muted)] px-5 py-4">
+            <section className="mt-4 overflow-hidden rounded-[20px] border border-[var(--border-default)] bg-[var(--surface)] shadow-[var(--shadow-small)] sm:mt-5 sm:rounded-[24px]">
+              <div className="flex items-center gap-2 border-b border-[var(--border-default)] bg-[var(--surface-muted)] px-4 py-3.5 sm:px-5 sm:py-4">
                 <Clock size={17} className="text-[var(--brand-primary)]" />
                 <h2 className="text-sm font-black">{copy.todayTitle}</h2>
               </div>
 
-              <div className="grid gap-6 p-6 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
+              <div className="grid gap-4 p-4 sm:gap-6 sm:p-6 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
+                {/* الأزرار أولًا على الجوال: أهم إجراء يومي */}
+                <div className="order-first flex flex-col justify-center gap-3 lg:order-last">
+                  {cur && blockedReason && (
+                    <div className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm font-bold text-blue-800">
+                      {copy.blocked[blockedReason] ?? blockedReason}
+                    </div>
+                  )}
+                  {today.checkoutTarget === "recent" && (
+                    <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm font-bold text-amber-900">
+                      <p className="font-black">{copy.lateCheckoutTitle}</p>
+                      <p className="mt-1 text-xs leading-6">
+                        {copy.lateCheckoutText(fmtTime(today.checkoutDeadline, today.recent?.timezone, isArabic))}
+                      </p>
+                    </div>
+                  )}
+                  <div className="grid grid-cols-2 gap-3 lg:grid-cols-1">
+                    <button
+                      type="button"
+                      className={primaryBtn}
+                      disabled={!today.canCheckIn || busy}
+                      onClick={() => void clock("check_in")}
+                    >
+                      {busy && !confirmOut ? <LoaderCircle size={18} className="animate-spin" /> : <LogIn size={18} />}
+                      {copy.checkIn}
+                    </button>
+                    <button
+                      type="button"
+                      className={secondaryBtn}
+                      disabled={!today.canCheckOut || busy}
+                      onClick={requestCheckOut}
+                    >
+                      <LogOut size={18} /> {copy.checkOut}
+                    </button>
+                  </div>
+                </div>
+
                 <div>
                   {view ? (
-                    <div className="grid gap-3 sm:grid-cols-2">
-                      <div className="rounded-2xl border border-[var(--border-default)] bg-[var(--surface-muted)] p-4">
+                    <div className="grid gap-2.5 sm:grid-cols-2 sm:gap-3">
+                      <div className="rounded-2xl border border-[var(--border-default)] bg-[var(--surface-muted)] p-3.5 sm:p-4">
                         <p className="text-xs font-black text-[var(--text-muted)]">{copy.shift}</p>
-                        <p className="mt-2 font-black">{view.shiftName}</p>
+                        <p className="mt-1.5 break-words font-black sm:mt-2">{view.shiftName}</p>
                         <p dir="ltr" className="mt-1 text-xs font-bold text-[var(--text-secondary)]">
                           {view.flexible
-                          ? `${fmtTime(view.start, view.timezone, isArabic)} – ${fmtTime(view.flexLatestStart, view.timezone, isArabic)}`
-                          : `${fmtTime(view.start, view.timezone, isArabic)} → ${fmtTime(view.end, view.timezone, isArabic)}`}
+                            ? `${fmtTime(view.start, view.timezone, isArabic)} – ${fmtTime(view.flexLatestStart, view.timezone, isArabic)}`
+                            : `${fmtTime(view.start, view.timezone, isArabic)} → ${fmtTime(view.end, view.timezone, isArabic)}`}
                         </p>
                       </div>
-                      <div className="rounded-2xl border border-[var(--border-default)] bg-[var(--surface-muted)] p-4">
+                      <div className="rounded-2xl border border-[var(--border-default)] bg-[var(--surface-muted)] p-3.5 sm:p-4">
                         <p className="flex items-center gap-1.5 text-xs font-black text-[var(--text-muted)]">
                           <MapPin size={13} /> {copy.place}
                         </p>
-                        <p className="mt-2 font-black">{view.location?.name ?? copy.noPlace}</p>
+                        <p className="mt-1.5 break-words font-black sm:mt-2">{view.location?.name ?? copy.noPlace}</p>
                         {view.location?.remoteAllowed && (
                           <p className="mt-1 text-xs font-bold text-blue-700">{copy.remote}</p>
                         )}
                       </div>
-                      <div className="rounded-2xl border border-[var(--border-default)] bg-[var(--surface-muted)] p-4">
+                      <div className="rounded-2xl border border-[var(--border-default)] bg-[var(--surface-muted)] p-3.5 sm:p-4">
                         <p className="text-xs font-black text-[var(--text-muted)]">{copy.state}</p>
-                        <div className="mt-2"><StatusBadge status={view.live.status} isArabic={isArabic} /></div>
+                        <div className="mt-1.5 sm:mt-2"><StatusBadge status={view.live.status} isArabic={isArabic} /></div>
                         {view.live.lateMinutes > 0 && (
                           <p className="mt-2 text-xs font-black text-amber-700">{copy.lateBy}: {view.live.lateMinutes}</p>
                         )}
                       </div>
-                      <div className="rounded-2xl border border-[var(--border-default)] bg-[var(--surface-muted)] p-4">
+                      <div className="rounded-2xl border border-[var(--border-default)] bg-[var(--surface-muted)] p-3.5 sm:p-4">
                         <p className="text-xs font-black text-[var(--text-muted)]">{copy.inAt} / {copy.outAt}</p>
-                        <p dir="ltr" className="mt-2 font-black">
+                        <p dir="ltr" className="mt-1.5 font-black tabular-nums sm:mt-2">
                           {fmtTime(view.checkIn, view.timezone, isArabic)} — {fmtTime(view.checkOut, view.timezone, isArabic)}
                         </p>
                         {view.live.workedMinutes !== null && (
@@ -554,60 +616,27 @@ function hasApprovedDeduction(date: string) {
                     </p>
                   )}
                 </div>
-
-                <div className="flex flex-col justify-center gap-3">
-                  {cur && blockedReason && (
-                    <div className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm font-bold text-blue-800">
-                      {copy.blocked[blockedReason] ?? blockedReason}
-                    </div>
-                  )}
-                  {today.checkoutTarget === "recent" && (
-                    <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm font-bold text-amber-900">
-                      <p className="font-black">{copy.lateCheckoutTitle}</p>
-                      <p className="mt-1 text-xs leading-6">
-                        {copy.lateCheckoutText(fmtTime(today.checkoutDeadline, today.recent?.timezone, isArabic))}
-                      </p>
-                    </div>
-                  )}
-                  <button
-                    type="button"
-                    className={primaryBtn}
-                    disabled={!today.canCheckIn || busy}
-                    onClick={() => void clock("check_in")}
-                  >
-                    {busy && !confirmOut ? <LoaderCircle size={18} className="animate-spin" /> : <LogIn size={18} />}
-                    {copy.checkIn}
-                  </button>
-                  <button
-                    type="button"
-                    className={secondaryBtn}
-                    disabled={!today.canCheckOut || busy}
-                    onClick={requestCheckOut}
-                  >
-                    <LogOut size={18} /> {copy.checkOut}
-                  </button>
-                </div>
               </div>
             </section>
 
             {/* ------------------------------ Stats ------------------------------ */}
-            <section className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            <section className="mt-4 grid grid-cols-2 gap-2.5 sm:mt-5 sm:gap-3 xl:grid-cols-4">
               {stats.map((card) => (
                 <article
                   key={card.code}
-                  className="group relative overflow-hidden rounded-2xl border border-[var(--border-default)] bg-[var(--surface)] p-5 shadow-[var(--shadow-small)] transition duration-200 hover:-translate-y-0.5 hover:border-[var(--brand-primary)] hover:shadow-[var(--shadow-medium)]"
+                  className="group relative overflow-hidden rounded-2xl border border-[var(--border-default)] bg-[var(--surface)] p-4 shadow-[var(--shadow-small)] transition duration-200 sm:p-5 md:hover:-translate-y-0.5 md:hover:border-[var(--brand-primary)] md:hover:shadow-[var(--shadow-medium)]"
                 >
                   <div className="absolute inset-x-0 top-0 h-0.5 origin-start scale-x-0 bg-[var(--brand-primary)] transition-transform duration-200 group-hover:scale-x-100" />
-                  <div className="flex items-start justify-between gap-4">
+                  <div className="flex items-start justify-between gap-2 sm:gap-4">
                     <div className="min-w-0">
                       <p className="text-xs font-black text-[var(--text-muted)]">{card.label}</p>
-                      <h2 className="mt-3 text-2xl font-black tracking-tight md:text-3xl">{card.value}</h2>
+                      <h2 className="mt-2 text-2xl font-black tracking-tight tabular-nums sm:mt-3 md:text-3xl">{card.value}</h2>
                     </div>
-                    <span className="flex h-9 min-w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--border-default)] bg-[var(--surface-muted)] px-2 text-[10px] font-black text-[var(--brand-primary)]">
+                    <span className="flex h-8 min-w-8 shrink-0 items-center justify-center rounded-xl border border-[var(--border-default)] bg-[var(--surface-muted)] px-1.5 text-[10px] font-black text-[var(--brand-primary)] sm:h-9 sm:min-w-9 sm:px-2">
                       {card.code}
                     </span>
                   </div>
-                  <div className="mt-4 border-t border-[var(--border-default)] pt-3">
+                  <div className="mt-3 hidden border-t border-[var(--border-default)] pt-3 sm:mt-4 sm:block">
                     <p className="text-[11px] font-bold text-[var(--text-secondary)]">{card.note}</p>
                   </div>
                 </article>
@@ -615,11 +644,11 @@ function hasApprovedDeduction(date: string) {
             </section>
 
             {/* ------------------------------ Records ------------------------------ */}
-            <section className="mt-5 overflow-hidden rounded-[24px] border border-[var(--border-default)] bg-[var(--surface)] shadow-[var(--shadow-small)]">
+            <section className="mt-4 overflow-hidden rounded-[20px] border border-[var(--border-default)] bg-[var(--surface)] shadow-[var(--shadow-small)] sm:mt-5 sm:rounded-[24px]">
               <div className="flex flex-col gap-3 border-b border-[var(--border-default)] bg-[var(--surface-muted)] p-4 sm:flex-row sm:items-end sm:justify-between">
                 <div className="flex flex-wrap items-end gap-3">
-                  <h2 className="pb-3 text-sm font-black">{copy.recordsTitle}</h2>
-                  <label className={labelCls}>
+                  <h2 className="w-full text-sm font-black sm:w-auto sm:pb-3">{copy.recordsTitle}</h2>
+                  <label className={`${labelCls} w-full sm:w-auto`}>
                     {copy.month}
                     <input
                       type="month"
@@ -634,13 +663,83 @@ function hasApprovedDeduction(date: string) {
                 <button
                   type="button"
                   onClick={() => openFix()}
-                  className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-[var(--brand-primary)] px-5 text-sm font-black text-white transition hover:opacity-90"
+                  className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[var(--brand-primary)] px-5 text-sm font-black text-white transition hover:opacity-90 active:opacity-80 sm:h-11 sm:w-auto"
                 >
                   <FilePenLine size={16} /> {copy.fix}
                 </button>
               </div>
 
-              <div className="overflow-x-auto">
+              {/* جوال: كروت */}
+              {records.length > 0 && (
+                <ul className="divide-y divide-[var(--border-default)] md:hidden">
+                  {records.map((r) => (
+                    <li key={`m-${r.date}-${r.shiftName}`} className="space-y-3 p-4">
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <p className="font-black">{fmtDay(r.date, isArabic)}</p>
+                          <p className="mt-0.5 truncate text-xs font-bold text-[var(--text-secondary)]">{r.shiftName}</p>
+                        </div>
+                        <StatusBadge status={r.status} isArabic={isArabic} />
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2">
+                        <div className="rounded-xl bg-[var(--surface-muted)] px-3 py-2.5">
+                          <p className="text-[11px] font-black text-[var(--text-muted)]">{copy.colIn}</p>
+                          <p dir="ltr" className="mt-0.5 text-sm font-black tabular-nums">{fmtTime(r.checkIn, r.timezone, isArabic)}</p>
+                        </div>
+                        <div className="rounded-xl bg-[var(--surface-muted)] px-3 py-2.5">
+                          <p className="text-[11px] font-black text-[var(--text-muted)]">{copy.colOut}</p>
+                          <p dir="ltr" className="mt-0.5 text-sm font-black tabular-nums">{fmtTime(r.checkOut, r.timezone, isArabic)}</p>
+                        </div>
+                      </div>
+
+                      {(r.lateMinutes > 0 || r.earlyLeaveMinutes > 0 || r.workedMinutes !== null) && (
+                        <div className="flex flex-wrap gap-x-4 gap-y-1.5 text-xs font-bold text-[var(--text-secondary)]">
+                          {r.lateMinutes > 0 && (
+                            <span title={r.lateIsRunning ? copy.runningLate : undefined} className={r.lateIsRunning ? "italic opacity-80" : ""}>
+                              {copy.colLate}: <b className="text-amber-700">{r.lateMinutes}{r.lateIsRunning ? "*" : ""}</b>
+                            </span>
+                          )}
+                          {r.earlyLeaveMinutes > 0 && (
+                            <span>{copy.colEarly}: <b className="text-amber-700">{r.earlyLeaveMinutes}</b></span>
+                          )}
+                          {r.workedMinutes !== null && (
+                            <span>{copy.colWorked}: <b className="text-[var(--text-primary)]">{fmtMinutes(r.workedMinutes, isArabic)}</b></span>
+                          )}
+                        </div>
+                      )}
+
+                      {r.lateIsRunning && (
+                        <p className="text-[11px] font-bold text-[var(--text-muted)]">* {copy.runningLate}</p>
+                      )}
+
+                      {r.proposals.length > 0 && (
+                        <div className="space-y-1.5 rounded-xl border border-[var(--border-default)] p-3">
+                          <p className="text-[11px] font-black text-[var(--text-muted)]">{copy.colDed}</p>
+                          {r.proposals.map((p: any) => (
+                            <div key={p.id} className="flex flex-wrap items-center justify-between gap-2">
+                              <StatusBadge status={p.status} isArabic={isArabic} />
+                              <span className="text-xs font-black">
+                                {(p.final_amount ?? p.original_amount) === null ? copy.awaiting : fmtMoney(p.final_amount ?? p.original_amount, isArabic)}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      {canFixRecord(r) && (
+                        <button type="button" onClick={() => openFix(r.date)} className={`${fixBtnCls} w-full`}>
+                          <FilePenLine size={16} />
+                          {copy.fix}
+                        </button>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
+
+              {/* لوحة/سطح مكتب: جدول */}
+              <div className="hidden overflow-x-auto md:block">
                 <table className="w-full min-w-[960px] text-start text-sm">
                   <thead className="text-[var(--text-secondary)]">
                     <tr>
@@ -686,13 +785,8 @@ function hasApprovedDeduction(date: string) {
                           )}
                         </td>
                         <td className="px-4 py-3.5">
-                          {["late", "early_leave", "late_early_leave", "incomplete", "possible_absence", "absent_confirmed"].includes(r.status)
-                            && !hasApprovedDeduction(r.date) && (
-                            <button
-                              type="button"
-                              onClick={() => openFix(r.date)}
-                              className="inline-flex items-center gap-x-1.5 whitespace-nowrap rounded-lg border border-[var(--border-default)] bg-[var(--surface)] px-2.5 py-1.5 text-[11px] font-black text-[var(--brand-primary)] transition hover:border-[var(--brand-primary)] hover:bg-[var(--brand-subtle)]"
-                            >
+                          {canFixRecord(r) && (
+                            <button type="button" onClick={() => openFix(r.date)} className={fixBtnCls}>
                               <FilePenLine size={16} />
                               {copy.fix}
                             </button>
@@ -702,19 +796,19 @@ function hasApprovedDeduction(date: string) {
                     ))}
                   </tbody>
                 </table>
-
-                {records.length === 0 && (
-                  <div className="px-4 py-14 text-center text-sm font-bold text-[var(--text-secondary)]">
-                    {range.future ? copy.futureMonth : copy.noRecords}
-                  </div>
-                )}
               </div>
+
+              {records.length === 0 && (
+                <div className="px-4 py-12 text-center text-sm font-bold text-[var(--text-secondary)] sm:py-14">
+                  {range.future ? copy.futureMonth : copy.noRecords}
+                </div>
+              )}
             </section>
 
             {/* --------------------- Deductions + Corrections --------------------- */}
-            <section className="mt-5 grid grid-cols-1 gap-5 xl:grid-cols-2">
-              <div className="overflow-hidden rounded-[24px] border border-[var(--border-default)] bg-[var(--surface)] shadow-[var(--shadow-small)]">
-                <div className="flex items-center justify-between border-b border-[var(--border-default)] bg-[var(--surface-muted)] px-5 py-4">
+            <section className="mt-4 grid grid-cols-1 gap-4 sm:mt-5 sm:gap-5 xl:grid-cols-2">
+              <div className="overflow-hidden rounded-[20px] border border-[var(--border-default)] bg-[var(--surface)] shadow-[var(--shadow-small)] sm:rounded-[24px]">
+                <div className="flex items-center justify-between border-b border-[var(--border-default)] bg-[var(--surface-muted)] px-4 py-3.5 sm:px-5 sm:py-4">
                   <h2 className="text-sm font-black">{copy.dedTitle}</h2>
                   <span className="rounded-full bg-[var(--brand-subtle)] px-2.5 py-1 text-[11px] font-black text-[var(--brand-primary)]">
                     {monthProposals.length}
@@ -724,8 +818,8 @@ function hasApprovedDeduction(date: string) {
                   {monthProposals.map((p) => {
                     const amount = p.final_amount ?? p.original_amount;
                     return (
-                      <li key={p.id} className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
-                        <div>
+                      <li key={p.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-4 sm:px-5">
+                        <div className="min-w-0">
                           <p className="font-black">{copy.incident[p.incident_type]}</p>
                           <p className="mt-1 text-[11px] font-bold text-[var(--text-secondary)]">
                             {fmtDay(p.incident_date, isArabic)}
@@ -741,12 +835,12 @@ function hasApprovedDeduction(date: string) {
                   })}
                 </ul>
                 {monthProposals.length === 0 && (
-                  <div className="px-4 py-12 text-center text-sm font-bold text-[var(--text-secondary)]">{copy.dedEmpty}</div>
+                  <div className="px-4 py-10 text-center text-sm font-bold text-[var(--text-secondary)] sm:py-12">{copy.dedEmpty}</div>
                 )}
               </div>
 
-              <div className="overflow-hidden rounded-[24px] border border-[var(--border-default)] bg-[var(--surface)] shadow-[var(--shadow-small)]">
-                <div className="flex items-center justify-between border-b border-[var(--border-default)] bg-[var(--surface-muted)] px-5 py-4">
+              <div className="overflow-hidden rounded-[20px] border border-[var(--border-default)] bg-[var(--surface)] shadow-[var(--shadow-small)] sm:rounded-[24px]">
+                <div className="flex items-center justify-between border-b border-[var(--border-default)] bg-[var(--surface-muted)] px-4 py-3.5 sm:px-5 sm:py-4">
                   <h2 className="text-sm font-black">{copy.fixesTitle}</h2>
                   <span className="rounded-full bg-[var(--brand-subtle)] px-2.5 py-1 text-[11px] font-black text-[var(--brand-primary)]">
                     {fixes.length}
@@ -754,18 +848,18 @@ function hasApprovedDeduction(date: string) {
                 </div>
                 <ul className="divide-y divide-[var(--border-default)]">
                   {fixes.map((c) => (
-                    <li key={c.id} className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
+                    <li key={c.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-4 sm:px-5">
                       <div className="min-w-0">
                         <p className="font-black">{copy.types[c.correction_type]}</p>
                         <p className="mt-1 text-[11px] font-bold text-[var(--text-secondary)]">{fmtDay(c.work_date, isArabic)}</p>
                       </div>
-                      <div className="flex items-center gap-3">
+                      <div className="flex flex-wrap items-center gap-3">
                         <StatusBadge status={c.status} isArabic={isArabic} />
                         {c.status === "pending" && (
                           <button
                             type="button"
                             onClick={() => void cancelFix(c.id)}
-                            className="rounded-lg border border-[var(--border-default)] bg-[var(--surface)] px-2.5 py-1.5 text-[11px] font-black text-rose-600 transition hover:border-rose-300 hover:bg-rose-50"
+                            className="min-h-10 rounded-lg border border-[var(--border-default)] bg-[var(--surface)] px-3 py-2 text-xs font-black text-rose-600 transition hover:border-rose-300 hover:bg-rose-50 active:bg-rose-50"
                           >
                             {copy.cancelReq}
                           </button>
@@ -775,7 +869,7 @@ function hasApprovedDeduction(date: string) {
                   ))}
                 </ul>
                 {fixes.length === 0 && (
-                  <div className="px-4 py-12 text-center text-sm font-bold text-[var(--text-secondary)]">{copy.fixesEmpty}</div>
+                  <div className="px-4 py-10 text-center text-sm font-bold text-[var(--text-secondary)] sm:py-12">{copy.fixesEmpty}</div>
                 )}
               </div>
             </section>
@@ -786,17 +880,17 @@ function hasApprovedDeduction(date: string) {
       {/* ===================== Early check-out confirmation ===================== */}
       {confirmOut && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+          className="fixed inset-0 z-[120] flex items-end justify-center bg-black/40 sm:items-center sm:p-4"
           role="dialog"
           aria-modal="true"
           onClick={() => !busy && setConfirmOut(null)}
         >
           <div
             dir={isArabic ? "rtl" : "ltr"}
-            className="w-full max-w-md overflow-hidden rounded-[28px] border border-[var(--border-default)] bg-[var(--surface)] shadow-[var(--shadow-medium)]"
+            className="max-h-[90dvh] w-full overflow-y-auto rounded-t-[28px] border border-[var(--border-default)] bg-[var(--surface)] pb-[env(safe-area-inset-bottom)] shadow-[var(--shadow-medium)] sm:max-w-md sm:rounded-[28px] sm:pb-0"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="relative px-6 pb-2 pt-7 text-center">
+            <div className="relative px-5 pb-2 pt-7 text-center sm:px-6">
               <div className="absolute inset-x-0 top-0 h-1 bg-amber-400" />
               <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-amber-100 text-amber-700">
                 <AlertTriangle size={26} />
@@ -809,7 +903,7 @@ function hasApprovedDeduction(date: string) {
                 {copy.earlyNote}
               </p>
             </div>
-            <div className="flex flex-col gap-2 p-6 sm:flex-row-reverse">
+            <div className="flex flex-col gap-2 p-5 sm:flex-row-reverse sm:p-6">
               <button
                 type="button"
                 disabled={busy}
@@ -838,17 +932,17 @@ function hasApprovedDeduction(date: string) {
       {/* ========================= Correction request modal ========================= */}
       {fixOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+          className="fixed inset-0 z-[120] flex items-end justify-center bg-black/40 sm:items-center sm:p-4"
           role="dialog"
           aria-modal="true"
           onClick={() => !fxBusy && setFixOpen(false)}
         >
           <div
             dir={isArabic ? "rtl" : "ltr"}
-            className="max-h-[92vh] w-full max-w-xl overflow-y-auto rounded-[28px] border border-[var(--border-default)] bg-[var(--surface)] shadow-[var(--shadow-medium)]"
+            className="max-h-[92dvh] w-full overflow-y-auto overscroll-contain rounded-t-[28px] border border-[var(--border-default)] bg-[var(--surface)] shadow-[var(--shadow-medium)] sm:max-w-xl sm:rounded-[28px]"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-start justify-between gap-3 border-b border-[var(--border-default)] bg-[var(--surface-muted)] px-6 py-5">
+            <div className="sticky top-0 z-10 flex items-start justify-between gap-3 border-b border-[var(--border-default)] bg-[var(--surface-muted)] px-5 py-4 sm:px-6 sm:py-5">
               <div className="flex items-start gap-3">
                 <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[var(--brand-primary)] text-white shadow-sm">
                   <CalendarClock size={20} />
@@ -862,13 +956,13 @@ function hasApprovedDeduction(date: string) {
                 type="button"
                 aria-label={copy.close}
                 onClick={() => setFixOpen(false)}
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-[var(--text-secondary)] transition hover:bg-[var(--surface)]"
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-[var(--text-secondary)] transition hover:bg-[var(--surface)] active:bg-[var(--surface)]"
               >
-                <X size={18} />
+                <X size={20} />
               </button>
             </div>
 
-            <div className="space-y-4 p-6">
+            <div className="space-y-4 p-5 sm:p-6">
               <div className="grid gap-4 sm:grid-cols-2">
                 <label className={labelCls}>
                   {copy.fixType}
@@ -928,7 +1022,7 @@ function hasApprovedDeduction(date: string) {
                   rows={4}
                   maxLength={1000}
                   placeholder={copy.reasonPh}
-                  className="mt-1 block w-full rounded-xl border border-[var(--border-default)] bg-[var(--background)] px-3 py-2.5 text-sm font-bold text-[var(--text-primary)] outline-none transition placeholder:text-[var(--text-muted)] focus:border-[var(--brand-primary)] focus:bg-[var(--surface)]"
+                  className="mt-1 block w-full rounded-xl border border-[var(--border-default)] bg-[var(--background)] px-3 py-2.5 text-base font-bold text-[var(--text-primary)] outline-none transition placeholder:text-[var(--text-muted)] focus:border-[var(--brand-primary)] focus:bg-[var(--surface)] sm:text-sm"
                   value={fx.reason}
                   onChange={(e) => setFx({ ...fx, reason: e.target.value })}
                 />
@@ -940,12 +1034,13 @@ function hasApprovedDeduction(date: string) {
                 </div>
               )}
 
-              <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end">
+              {/* أزرار ثابتة أسفل النافذة على الجوال */}
+              <div className="sticky bottom-0 -mx-5 -mb-5 flex flex-col-reverse gap-2 border-t border-[var(--border-default)] bg-[var(--surface)] px-5 pb-[calc(1rem+env(safe-area-inset-bottom))] pt-4 sm:static sm:mx-0 sm:mb-0 sm:flex-row sm:justify-end sm:border-0 sm:p-0 sm:pt-2">
                 <button
                   type="button"
                   disabled={fxBusy}
                   onClick={() => setFixOpen(false)}
-                  className="inline-flex h-11 items-center justify-center rounded-xl border border-[var(--border-default)] bg-[var(--surface)] px-5 text-sm font-black text-[var(--text-secondary)] transition hover:border-[var(--brand-primary)] hover:bg-[var(--brand-subtle)] disabled:opacity-50"
+                  className="inline-flex h-12 items-center justify-center rounded-xl border border-[var(--border-default)] bg-[var(--surface)] px-5 text-sm font-black text-[var(--text-secondary)] transition hover:border-[var(--brand-primary)] hover:bg-[var(--brand-subtle)] disabled:opacity-50 sm:h-11"
                 >
                   {copy.close}
                 </button>
@@ -953,7 +1048,7 @@ function hasApprovedDeduction(date: string) {
                   type="button"
                   disabled={fxBusy || fx.reason.trim().length < 3 || timeMissing}
                   onClick={() => void submitFix()}
-                  className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-[var(--brand-primary)] px-6 text-sm font-black text-white transition hover:opacity-90 disabled:opacity-50"
+                  className="inline-flex h-12 items-center justify-center gap-2 rounded-xl bg-[var(--brand-primary)] px-6 text-sm font-black text-white transition hover:opacity-90 disabled:opacity-50 sm:h-11"
                 >
                   {fxBusy ? <LoaderCircle size={16} className="animate-spin" /> : <CheckCircle2 size={16} />}
                   {fxBusy ? copy.sending : copy.submit}

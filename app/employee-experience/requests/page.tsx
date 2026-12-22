@@ -3,6 +3,8 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   Activity,
+  ArrowLeft,
+  ArrowRight,
   Bot,
   CalendarDays,
   Check,
@@ -10,6 +12,7 @@ import {
   ChevronRight,
   CircleAlert,
   Inbox,
+  FileText,
   Loader2,
   MessageSquareText,
   Search,
@@ -76,6 +79,7 @@ type EmployeeRequest = {
   requestedDates?: string;
   leaveTypeLabel?: string;
   leaveBalance?: LeaveBalanceInfo | null;
+  attachment?: { fileName: string; mimeType: string; sizeBytes: number } | null;
   approval: ApprovalInfo | null;
   canDecide: boolean;
   permissionInfo?: PermissionInfo | null;
@@ -93,6 +97,7 @@ type ApiLeaveRequest = {
   endDate: number;
   createdAt: number;
   leaveType?: string;
+  attachment?: { fileName: string; mimeType: string; sizeBytes: number } | null;
   correctionType?: string;
   workDate?: string;
   leaveBalance?: LeaveBalanceInfo | null;
@@ -135,6 +140,12 @@ export default function EmployeeExperienceRequestsPage() {
   const [deductionType, setDeductionType] = useState<"none" | "half_day" | "full_day" | "hours">("none");
   const [deductionHours, setDeductionHours] = useState("1");
 
+  // جوال/تابلت: التفاصيل تفتح بشاشة كاملة (على xl تظهر بجانب القائمة دائمًا)
+  const [detailOpen, setDetailOpen] = useState(false);
+  // المرفق: حالته وخطؤه داخل شاشة التفاصيل (خطأ الصفحة العام يختبئ خلفها على الجوال)
+  const [attachBusy, setAttachBusy] = useState(false);
+  const [attachError, setAttachError] = useState("");
+
   function formatDate(timestamp: number) {
     return new Intl.DateTimeFormat(isArabic ? "ar-SA" : "en-US", {
       day: "2-digit",
@@ -167,14 +178,12 @@ export default function EmployeeExperienceRequestsPage() {
     specific_user: isArabic ? "مستخدم محدد" : "Specific user",
     role: isArabic ? "دور" : "Role",
     previous_approver_manager: isArabic ? "مدير قسم الموافق السابق" : "Department head of previous approver",
-    management_chain: isArabic ? "التسلسل الهرمي" : "Management chain",
   };
 
   const skipReasonLabels: Record<string, string> = {
     same_approver_as_previous: isArabic ? "تم التخطي: نفس الشخص قرر على خطوة سابقة" : "Skipped: same person already decided an earlier step",
     no_eligible_approver: isArabic ? "تم التخطي: لا يوجد موافق مؤهل" : "Skipped: no eligible approver",
     no_previous_approver: isArabic ? "تم التخطي: لا يوجد موافق سابق" : "Skipped: no previous approver",
-    manager_on_leave: isArabic ? "تم التخطي: المدير في إجازة معتمدة" : "Skipped: manager is on approved leave",
   };
 
   function mapApiRequest(item: ApiLeaveRequest): EmployeeRequest {
@@ -199,7 +208,7 @@ export default function EmployeeExperienceRequestsPage() {
       status: item.status,
       createdAt: formatDate(item.createdAt),
       requestedDates:
-      isPermission && item.permission
+        isPermission && item.permission
           ? `${
               item.permission.kind === "late_arrival"
                 ? (isArabic ? "حضور متأخر" : "Late arrival")
@@ -207,7 +216,7 @@ export default function EmployeeExperienceRequestsPage() {
                   ? (isArabic ? "انصراف مبكر" : "Early leave")
                   : (isArabic ? "استئذان" : "Permission")
             } · ${item.permission.permissionDate} · ${item.permission.startTime} — ${item.permission.endTime}`
-      : isLeave && item.startDate && item.endDate
+          : isLeave && item.startDate && item.endDate
             ? `${formatDate(item.startDate)} — ${formatDate(item.endDate)}`
             : isCorrection && item.workDate
               ? item.workDate
@@ -221,6 +230,7 @@ export default function EmployeeExperienceRequestsPage() {
             : undefined,
       leaveBalance:
         isLeave && item.status === "pending" ? item.leaveBalance ?? null : null,
+      attachment: isLeave ? item.attachment ?? null : null,
       approval: item.approval ?? null,
       canDecide: item.canDecide === true,
     };
@@ -231,6 +241,35 @@ export default function EmployeeExperienceRequestsPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [rawRequests, isArabic],
   );
+
+  async function openLeaveAttachment(requestId: string) {
+    if (attachBusy) return;
+    setAttachBusy(true);
+    setAttachError("");
+
+    // على الجوال (خصوصًا iOS) المتصفح يحجب window.open إذا جاء بعد await.
+    // نفتح تبويبًا فارغًا فورًا داخل ضغطة المستخدم، ثم نوجّهه للرابط بعد وصوله.
+    const popup = window.open("", "_blank");
+
+    try {
+      const response = await fetch(`/api/employee-experience/requests/${requestId}/attachment`, { cache: "no-store" });
+      const payload = await response.json();
+      if (!response.ok || !payload.data?.url) throw new Error(payload.error || "Unable to open attachment");
+
+      if (popup) {
+        popup.opener = null;
+        popup.location.href = payload.data.url;
+      } else {
+        // المتصفح منع التبويب الجديد: نفتح الرابط في نفس التبويب
+        window.location.href = payload.data.url;
+      }
+    } catch (error) {
+      popup?.close();
+      setAttachError(error instanceof Error ? error.message : (isArabic ? "تعذر فتح المرفق" : "Unable to open attachment"));
+    } finally {
+      setAttachBusy(false);
+    }
+  }
 
   async function loadRequests() {
     setLoadState((current) => (current === "loaded" ? current : "loading"));
@@ -276,6 +315,31 @@ export default function EmployeeExperienceRequestsPage() {
     loadRequests();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // قفل تمرير الصفحة خلف شاشة التفاصيل (على الشاشات الأصغر من xl فقط)
+  useEffect(() => {
+    if (!detailOpen) return;
+    const mq = window.matchMedia("(max-width: 1279px)");
+    const apply = () => {
+      document.body.style.overflow = mq.matches ? "hidden" : "";
+    };
+    apply();
+    mq.addEventListener("change", apply);
+    return () => {
+      mq.removeEventListener("change", apply);
+      document.body.style.overflow = "";
+    };
+  }, [detailOpen]);
+
+  // Escape يغلق شاشة التفاصيل
+  useEffect(() => {
+    if (!detailOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setDetailOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [detailOpen]);
 
   const copy = {
     pageEyebrow: isArabic ? "تجربة الموظف" : "EMPLOYEE EXPERIENCE",
@@ -488,14 +552,21 @@ export default function EmployeeExperienceRequestsPage() {
     }
   }
 
+  const BackIcon = isArabic ? ArrowRight : ArrowLeft;
+
+  // التفاصيل: شاشة كاملة على الجوال/التابلت، وبطاقة عادية على xl
+  const detailShell = `min-w-0 bg-[var(--surface)] ${
+    detailOpen ? "fixed inset-0 z-[120] overflow-y-auto overscroll-contain" : "hidden"
+  } xl:static xl:z-auto xl:block xl:overflow-hidden xl:rounded-[22px] xl:border xl:border-[var(--border-default)] xl:shadow-[var(--shadow-small)]`;
+
   return (
     <main
       dir={isArabic ? "rtl" : "ltr"}
-      className="min-h-[calc(100vh-76px)] bg-[var(--background)]"
+      className="min-h-[calc(100dvh-64px)] bg-[var(--background)]"
     >
-      <div className="mx-auto w-full max-w-[1600px] px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
+      <div className="mx-auto w-full max-w-[1600px] px-4 py-4 sm:px-6 sm:py-6 lg:px-8 lg:py-8">
         {/* Header */}
-        <header className="mb-6 flex flex-col gap-5 xl:flex-row xl:items-end xl:justify-between">
+        <header className="mb-4 flex flex-col gap-5 sm:mb-6 xl:flex-row xl:items-end xl:justify-between">
           <div className="min-w-0">
             <div className="mb-3 flex flex-wrap items-center gap-2">
               <span className="inline-flex items-center gap-2 rounded-full border border-[var(--border-default)] bg-[var(--surface)] px-3 py-1.5 text-[11px] font-bold tracking-[0.14em] text-[var(--text-muted)] shadow-[var(--shadow-small)]">
@@ -520,18 +591,18 @@ export default function EmployeeExperienceRequestsPage() {
         </header>
 
         {/* AI Manager + KPI */}
-        <section className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1.35fr)_minmax(420px,1fr)]">
-          <article className="relative overflow-hidden rounded-[22px] border border-[var(--border-default)] bg-[var(--surface)] p-5 shadow-[var(--shadow-small)] sm:p-6">
+        <section className="grid grid-cols-1 gap-3 sm:gap-4 xl:grid-cols-[minmax(0,1.35fr)_minmax(420px,1fr)]">
+          <article className="relative overflow-hidden rounded-[20px] border border-[var(--border-default)] bg-[var(--surface)] p-4 shadow-[var(--shadow-small)] sm:rounded-[22px] sm:p-6">
             <div className="pointer-events-none absolute -end-20 -top-24 h-56 w-56 rounded-full bg-[var(--brand-subtle)] opacity-70 blur-3xl" />
 
-            <div className="relative flex flex-col gap-5 sm:flex-row sm:items-center">
-              <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-[var(--brand-primary)] text-white shadow-[0_10px_30px_rgba(37,99,235,0.18)]">
-                <Bot size={27} strokeWidth={1.9} />
+            <div className="relative flex items-center gap-4 sm:gap-5">
+              <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-[var(--brand-primary)] text-white shadow-[0_10px_30px_rgba(37,99,235,0.18)] sm:h-14 sm:w-14">
+                <Bot size={25} strokeWidth={1.9} />
               </div>
 
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
-                  <h2 className="text-lg font-black tracking-tight text-[var(--text-primary)] sm:text-xl">
+                  <h2 className="text-base font-black tracking-tight text-[var(--text-primary)] sm:text-xl">
                     {copy.manager}
                   </h2>
 
@@ -541,14 +612,15 @@ export default function EmployeeExperienceRequestsPage() {
                   </span>
                 </div>
 
-                <p className="mt-2 max-w-3xl text-sm leading-6 text-[var(--text-secondary)]">
+                {/* الوصف الطويل مخفي على الجوال لتوفير المساحة */}
+                <p className="mt-2 hidden max-w-3xl text-sm leading-6 text-[var(--text-secondary)] sm:block">
                   {copy.managerDescription}
                 </p>
               </div>
             </div>
           </article>
 
-          <div className="grid grid-cols-3 gap-4">
+          <div className="grid grid-cols-3 gap-2.5 sm:gap-4">
             <KpiCard
               icon={<Inbox size={19} />}
               value={stats.pending.toString()}
@@ -571,10 +643,10 @@ export default function EmployeeExperienceRequestsPage() {
         </section>
 
         {/* Main workspace */}
-        <section className="mt-5 grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,0.92fr)_minmax(0,1.38fr)]">
+        <section className="mt-4 grid grid-cols-1 gap-5 sm:mt-5 xl:grid-cols-[minmax(0,0.92fr)_minmax(0,1.38fr)]">
           {/* Requests list */}
-          <article className="min-w-0 overflow-hidden rounded-[22px] border border-[var(--border-default)] bg-[var(--surface)] shadow-[var(--shadow-small)]">
-            <div className="border-b border-[var(--border-default)] p-5">
+          <article className="min-w-0 overflow-hidden rounded-[20px] border border-[var(--border-default)] bg-[var(--surface)] shadow-[var(--shadow-small)] sm:rounded-[22px]">
+            <div className="border-b border-[var(--border-default)] p-4 sm:p-5">
               <div className="flex items-start justify-between gap-4">
                 <div>
                   <div className="flex items-center gap-2">
@@ -597,12 +669,13 @@ export default function EmployeeExperienceRequestsPage() {
               </div>
 
               <div className="mt-4">
+                {/* text-base على الجوال (16px) كي لا يكبّر iOS الصفحة عند التركيز */}
                 <input
                   type="search"
                   value={search}
                   onChange={(event) => setSearch(event.target.value)}
                   placeholder={copy.searchPlaceholder}
-                  className="h-11 w-full rounded-xl border border-[var(--border-default)] bg-[var(--background)] px-4 text-sm text-[var(--text-primary)] outline-none transition placeholder:text-[var(--text-muted)] focus:border-[var(--brand-primary)] focus:bg-[var(--surface)]"
+                  className="h-12 w-full rounded-xl border border-[var(--border-default)] bg-[var(--background)] px-4 text-base text-[var(--text-primary)] outline-none transition placeholder:text-[var(--text-muted)] focus:border-[var(--brand-primary)] focus:bg-[var(--surface)] sm:h-11 sm:text-sm"
                 />
 
                 <div className="mt-3 flex gap-2 overflow-x-auto pb-1">
@@ -630,7 +703,7 @@ export default function EmployeeExperienceRequestsPage() {
               </div>
             </div>
 
-            <div className="p-3">
+            <div className="p-2.5 sm:p-3">
               {loadState === "loading" ? (
                 <div className="flex min-h-56 flex-col items-center justify-center gap-3 px-6 py-10 text-center">
                   <Loader2
@@ -647,13 +720,13 @@ export default function EmployeeExperienceRequestsPage() {
                   <p className="text-sm font-bold text-[var(--text-primary)]">
                     {copy.loadErrorTitle}
                   </p>
-                  <p className="text-xs text-[var(--text-muted)]">
+                  <p className="break-words text-xs text-[var(--text-muted)]">
                     {loadError}
                   </p>
                   <button
                     type="button"
                     onClick={loadRequests}
-                    className="mt-1 rounded-lg border border-[var(--border-default)] px-3 py-1.5 text-xs font-bold text-[var(--text-primary)] hover:bg-[var(--surface-muted)]"
+                    className="mt-1 min-h-11 rounded-lg border border-[var(--border-default)] px-4 text-xs font-bold text-[var(--text-primary)] hover:bg-[var(--surface-muted)]"
                   >
                     {copy.retryRequests}
                   </button>
@@ -671,8 +744,9 @@ export default function EmployeeExperienceRequestsPage() {
                         setSelectedRequestId(request.id);
                         setNote("");
                         setActionMessage(null);
+                        setAttachError("");
                         setDeductionType("none");
-                        setDeductionType("none");
+                        setDetailOpen(true);
                       }}
                     />
                   ))}
@@ -692,8 +766,26 @@ export default function EmployeeExperienceRequestsPage() {
 
           {/* Details */}
           {selectedRequest ? (
-            <article className="min-w-0 overflow-hidden rounded-[22px] border border-[var(--border-default)] bg-[var(--surface)] shadow-[var(--shadow-small)]">
-              <div className="border-b border-[var(--border-default)] px-5 py-5 sm:px-6">
+            <article className={detailShell}>
+              {/* شريط الرجوع (جوال/تابلت فقط) */}
+              <div className="sticky top-0 z-20 flex items-center gap-2 border-b border-[var(--border-default)] bg-[var(--surface)] px-3 pb-3 pt-[calc(0.75rem+env(safe-area-inset-top))] xl:hidden">
+                <button
+                  type="button"
+                  onClick={() => setDetailOpen(false)}
+                  aria-label={isArabic ? "رجوع" : "Back"}
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[var(--border-default)] bg-[var(--surface)] text-[var(--text-secondary)] transition active:bg-[var(--surface-muted)]"
+                >
+                  <BackIcon size={20} />
+                </button>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-black">{selectedRequest.employeeName}</p>
+                  <p className="truncate text-[11px] font-bold text-[var(--text-muted)]">
+                    {formatShortReference(selectedRequest.id)} · {selectedRequest.title}
+                  </p>
+                </div>
+              </div>
+
+              <div className="border-b border-[var(--border-default)] px-4 py-4 sm:px-6 sm:py-5">
                 <div className="flex flex-wrap items-center gap-2">
                   <span
                     className="text-xs font-extrabold text-[var(--brand-primary)]"
@@ -717,17 +809,17 @@ export default function EmployeeExperienceRequestsPage() {
                 </p>
               </div>
 
-              <div className="space-y-5 p-5 sm:p-6">
+              <div className="space-y-5 p-4 sm:p-6">
                 <section>
                   <SectionHeading
                     icon={<UserRound size={17} />}
                     title={copy.employee}
                   />
                   <div className="mt-3 rounded-2xl border border-[var(--border-default)] bg-[var(--background)] p-4">
-                    <p className="text-[10px] font-bold text-[var(--text-muted)]">
+                    <p className="text-[11px] font-bold text-[var(--text-muted)]">
                       {copy.employeeId}
                     </p>
-                    <p className="mt-0.5 font-extrabold text-[var(--text-primary)]">
+                    <p className="mt-0.5 break-words font-extrabold text-[var(--text-primary)]">
                       {selectedRequest.employeeName}
                     </p>
                   </div>
@@ -752,7 +844,7 @@ export default function EmployeeExperienceRequestsPage() {
                   )}
 
                   <div className="mt-3 rounded-2xl border border-[var(--border-default)] bg-[var(--background)] p-4">
-                    <p className="text-sm leading-7 text-[var(--text-secondary)]">
+                    <p className="whitespace-pre-wrap break-words text-sm leading-7 text-[var(--text-secondary)]">
                       {selectedRequest.description}
                     </p>
 
@@ -761,16 +853,41 @@ export default function EmployeeExperienceRequestsPage() {
                         <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--surface)] text-[var(--brand-primary)]">
                           <CalendarDays size={17} />
                         </span>
-                        <div>
+                        <div className="min-w-0">
                           <p className="text-[11px] font-bold text-[var(--text-muted)]">
                             {copy.requestedPeriod}
                           </p>
-                          <p className="mt-0.5 text-sm font-extrabold text-[var(--text-primary)]">
+                          <p className="mt-0.5 break-words text-sm font-extrabold text-[var(--text-primary)]">
                             {selectedRequest.requestedDates}
                           </p>
                         </div>
                       </div>
                     ) : null}
+
+                    {selectedRequest.attachment && (
+                      <div className="mt-4 border-t border-[var(--border-default)] pt-4">
+                        <p className="text-[11px] font-bold text-[var(--text-muted)]">{isArabic ? "المرفق" : "Attachment"}</p>
+                        <button
+                          type="button"
+                          disabled={attachBusy}
+                          onClick={() => void openLeaveAttachment(selectedRequest.id)}
+                          className="mt-2 inline-flex min-h-11 w-full min-w-0 items-center gap-2 rounded-xl border border-[var(--border-default)] bg-[var(--surface)] px-3 text-sm font-bold text-[var(--brand-primary)] transition hover:border-[var(--brand-primary)] active:bg-[var(--brand-subtle)] disabled:cursor-wait disabled:opacity-60 sm:w-auto sm:max-w-full"
+                        >
+                          {attachBusy ? (
+                            <Loader2 size={16} className="shrink-0 animate-spin" />
+                          ) : (
+                            <FileText size={16} className="shrink-0" />
+                          )}
+                          <span className="min-w-0 truncate" dir="auto">{selectedRequest.attachment.fileName}</span>
+                          <span className="shrink-0 text-xs">· {isArabic ? "فتح / تحميل" : "Open / download"}</span>
+                        </button>
+                        {attachError && (
+                          <p role="alert" className="mt-2 rounded-xl border border-red-200 bg-[var(--critical-background)] px-3 py-2 text-xs font-bold text-[var(--critical)]">
+                            {attachError}
+                          </p>
+                        )}
+                      </div>
+                    )}
 
                     {selectedRequest.leaveBalance ? (
                       <div className="mt-4 border-t border-[var(--border-default)] pt-4">
@@ -798,6 +915,7 @@ export default function EmployeeExperienceRequestsPage() {
                             value={selectedRequest.leaveBalance.requested}
                           />
                           <BalanceStat
+                            className="col-span-2 sm:col-span-1"
                             label={copy.balanceAfter}
                             value={selectedRequest.leaveBalance.remainingAfter}
                             critical={selectedRequest.leaveBalance.remainingAfter < 0}
@@ -841,8 +959,8 @@ export default function EmployeeExperienceRequestsPage() {
                                 : "border-[var(--border-default)]"
                             }`}
                           >
-                            <div className="flex items-center justify-between gap-2">
-                              <p className="text-sm font-black text-[var(--text-primary)]">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <p className="min-w-0 break-words text-sm font-black text-[var(--text-primary)]">
                                 {copy.step} {step.order} ·{" "}
                                 {step.name || approverTypeLabels[step.approverType] || step.approverType}
                                 {!step.isRequired && (
@@ -852,8 +970,8 @@ export default function EmployeeExperienceRequestsPage() {
                                 )}
                               </p>
 
-                                {step.skipped ? (
-                                  <span className="text-xs font-bold text-[var(--text-muted)]">
+                              {step.skipped ? (
+                                <span className="text-xs font-bold text-[var(--text-muted)]">
                                   {(step.skipReason && skipReasonLabels[step.skipReason]) || copy.skipped}
                                 </span>
                               ) : step.decision ? (
@@ -869,7 +987,7 @@ export default function EmployeeExperienceRequestsPage() {
                             </div>
 
                             {!step.skipped && (
-                              <p className="mt-1 text-xs font-bold text-[var(--text-secondary)]">
+                              <p className="mt-1 break-words text-xs font-bold text-[var(--text-secondary)]">
                                 {step.pendingResolution
                                   ? (isArabic ? "يُحدَّد بعد قرار الخطوة السابقة" : "Resolved after the previous step is decided")
                                   : step.approvers.join("، ")}
@@ -878,7 +996,7 @@ export default function EmployeeExperienceRequestsPage() {
                             )}
 
                             {step.decision && (
-                              <p className="mt-1 text-xs text-[var(--text-secondary)]">
+                              <p className="mt-1 break-words text-xs text-[var(--text-secondary)]">
                                 {step.decision.by} · {step.decision.at.slice(0, 16).replace("T", " ")}
                                 {step.decision.note ? ` — ${step.decision.note}` : ""}
                               </p>
@@ -898,7 +1016,7 @@ export default function EmployeeExperienceRequestsPage() {
                             onClick={() =>
                               void handleRetryEffects(selectedRequest.approval!.instanceId)
                             }
-                            className="rounded-lg border border-red-200 bg-[var(--surface)] px-3 py-1.5 disabled:opacity-50"
+                            className="min-h-10 rounded-lg border border-red-200 bg-[var(--surface)] px-3 py-1.5 disabled:opacity-50"
                           >
                             {copy.retry}
                           </button>
@@ -908,7 +1026,8 @@ export default function EmployeeExperienceRequestsPage() {
                   </section>
                 )}
 
-                <section className="border-t border-[var(--border-default)] pt-5">
+                {/* قسم القرار: ثابت أسفل الشاشة على الجوال/التابلت، عادي على xl */}
+                <section className="sticky bottom-0 z-10 -mx-4 -mb-4 max-h-[65dvh] overflow-y-auto overscroll-contain border-t border-[var(--border-default)] bg-[var(--surface)] px-4 pb-[calc(1rem+env(safe-area-inset-bottom))] pt-4 shadow-[0_-8px_24px_rgba(15,23,42,0.06)] sm:-mx-6 sm:-mb-6 sm:px-6 xl:static xl:mx-0 xl:mb-0 xl:max-h-none xl:overflow-visible xl:px-0 xl:pb-0 xl:pt-5 xl:shadow-none">
                   {actionMessage && (
                     <div
                       role={actionMessage.kind === "error" ? "alert" : "status"}
@@ -924,40 +1043,40 @@ export default function EmployeeExperienceRequestsPage() {
 
                   {selectedRequest.canDecide ? (
                     <>
-                      <p className="mb-2 text-xs font-black text-[var(--text-primary)]">
+                      <p className="mb-1 text-xs font-black text-[var(--text-primary)]">
                         {copy.requestedAction}
                       </p>
-                      <p className="mb-3 text-sm leading-7 text-[var(--text-secondary)]">
+                      <p className="mb-3 hidden text-sm leading-7 text-[var(--text-secondary)] sm:block">
                         {copy.requestedActionText}
                       </p>
 
-                  {selectedRequest.requestType === "permission" && (
-                      <div className="mb-3 rounded-2xl border border-[var(--border-default)] bg-[var(--background)] p-4">
-                        <p className="mb-2 text-xs font-black">
-                          {isArabic ? "مقدار الخصم (من الإجازة السنوية أولًا ثم الراتب)" : "Deduction (annual leave first, then salary)"}
-                        </p>
-                        <div className="grid gap-2 sm:grid-cols-2">
-                          {([
-                            ["none", isArabic ? "بدون خصم" : "No deduction"],
-                            ["half_day", isArabic ? "خصم نصف يوم" : "Half day"],
-                            ["full_day", isArabic ? "خصم يوم كامل" : "Full day"],
-                            ["hours", isArabic ? "عدد ساعات محدد" : "Specific hours"],
-                          ] as const).map(([k, label]) => (
-                            <label key={k} className={`flex cursor-pointer items-center gap-2 rounded-xl border px-3 py-2.5 text-sm font-bold ${
-                              deductionType === k ? "border-[var(--brand-primary)] bg-[var(--brand-subtle)]" : "border-[var(--border-default)]"}`}>
-                              <input type="radio" name="perm-deduction" className="accent-[var(--brand-primary)]"
-                                checked={deductionType === k} onChange={() => setDeductionType(k)} />
-                              {label}
-                            </label>
-                          ))}
+                      {selectedRequest.requestType === "permission" && (
+                        <div className="mb-3 rounded-2xl border border-[var(--border-default)] bg-[var(--background)] p-3 sm:p-4">
+                          <p className="mb-2 text-xs font-black">
+                            {isArabic ? "مقدار الخصم (من الإجازة السنوية أولًا ثم الراتب)" : "Deduction (annual leave first, then salary)"}
+                          </p>
+                          <div className="grid grid-cols-2 gap-2">
+                            {([
+                              ["none", isArabic ? "بدون خصم" : "No deduction"],
+                              ["half_day", isArabic ? "خصم نصف يوم" : "Half day"],
+                              ["full_day", isArabic ? "خصم يوم كامل" : "Full day"],
+                              ["hours", isArabic ? "عدد ساعات محدد" : "Specific hours"],
+                            ] as const).map(([k, label]) => (
+                              <label key={k} className={`flex min-h-11 cursor-pointer items-center gap-2 rounded-xl border px-3 py-2 text-sm font-bold ${
+                                deductionType === k ? "border-[var(--brand-primary)] bg-[var(--brand-subtle)]" : "border-[var(--border-default)]"}`}>
+                                <input type="radio" name="perm-deduction" className="accent-[var(--brand-primary)]"
+                                  checked={deductionType === k} onChange={() => setDeductionType(k)} />
+                                {label}
+                              </label>
+                            ))}
+                          </div>
+                          {deductionType === "hours" && (
+                            <input type="number" min="0.25" max="24" step="0.25" dir="ltr" value={deductionHours}
+                              onChange={(e) => setDeductionHours(e.target.value)}
+                              className="mt-3 h-12 w-full rounded-xl border border-[var(--border-default)] bg-[var(--surface)] px-3 text-base font-bold outline-none focus:border-[var(--brand-primary)] sm:h-11 sm:w-40 sm:text-sm" />
+                          )}
                         </div>
-                        {deductionType === "hours" && (
-                          <input type="number" min="0.25" max="24" step="0.25" dir="ltr" value={deductionHours}
-                            onChange={(e) => setDeductionHours(e.target.value)}
-                            className="mt-3 h-11 w-40 rounded-xl border border-[var(--border-default)] bg-[var(--surface)] px-3 text-sm font-bold outline-none focus:border-[var(--brand-primary)]" />
-                        )}
-                      </div>
-                    )}
+                      )}
 
                       <textarea
                         value={note}
@@ -965,17 +1084,21 @@ export default function EmployeeExperienceRequestsPage() {
                         rows={2}
                         maxLength={1000}
                         placeholder={copy.notePlaceholder}
-                        className="mb-3 w-full resize-none rounded-xl border border-[var(--border-default)] bg-[var(--background)] px-3 py-2.5 text-sm text-[var(--text-primary)] outline-none transition placeholder:text-[var(--text-muted)] focus:border-[var(--brand-primary)]"
+                        className="mb-3 w-full resize-none rounded-xl border border-[var(--border-default)] bg-[var(--background)] px-3 py-2.5 text-base text-[var(--text-primary)] outline-none transition placeholder:text-[var(--text-muted)] focus:border-[var(--brand-primary)] sm:text-sm"
                       />
 
-                      <div className="flex flex-col gap-3 sm:flex-row">
+                      <div className="flex gap-3">
                         <button
                           type="button"
                           onClick={() => void handleDecision(selectedRequest, "approve")}
                           disabled={actionState === "working" || (selectedRequest.requestType === "permission" && deductionType === "hours" && !(Number(deductionHours) > 0))}
-                          className="inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-xl bg-[var(--brand-primary)] px-4 text-sm font-extrabold text-white transition hover:bg-[var(--brand-hover)] disabled:cursor-not-allowed disabled:opacity-50"
+                          className="inline-flex min-h-12 flex-1 items-center justify-center gap-2 rounded-xl bg-[var(--brand-primary)] px-4 text-sm font-extrabold text-white transition hover:bg-[var(--brand-hover)] active:opacity-80 disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-11"
                         >
-                          <Check size={17} strokeWidth={2.4} />
+                          {actionState === "working" ? (
+                            <Loader2 size={17} className="animate-spin" />
+                          ) : (
+                            <Check size={17} strokeWidth={2.4} />
+                          )}
                           {copy.approve}
                         </button>
 
@@ -983,7 +1106,7 @@ export default function EmployeeExperienceRequestsPage() {
                           type="button"
                           onClick={() => void handleDecision(selectedRequest, "reject")}
                           disabled={actionState === "working" || note.trim().length < 3}
-                          className="inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-xl border border-red-200 bg-[var(--surface)] px-4 text-sm font-extrabold text-[var(--critical)] transition hover:bg-[var(--critical-background)] disabled:cursor-not-allowed disabled:opacity-50"
+                          className="inline-flex min-h-12 flex-1 items-center justify-center gap-2 rounded-xl border border-red-200 bg-[var(--surface)] px-4 text-sm font-extrabold text-[var(--critical)] transition hover:bg-[var(--critical-background)] active:bg-[var(--critical-background)] disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-11"
                         >
                           <X size={17} strokeWidth={2.4} />
                           {copy.reject}
@@ -999,7 +1122,7 @@ export default function EmployeeExperienceRequestsPage() {
                       type="button"
                       onClick={() => void handleCancelApprovedLeave(selectedRequest)}
                       disabled={actionState === "working"}
-                      className="inline-flex min-h-10 items-center justify-center rounded-xl border border-red-200 bg-[var(--surface)] px-4 text-sm font-extrabold text-[var(--critical)] transition hover:bg-[var(--critical-background)] disabled:cursor-not-allowed disabled:opacity-50"
+                      className="inline-flex min-h-12 w-full items-center justify-center rounded-xl border border-red-200 bg-[var(--surface)] px-4 text-sm font-extrabold text-[var(--critical)] transition hover:bg-[var(--critical-background)] disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-10 sm:w-auto"
                     >
                       {isArabic ? "إلغاء الإجازة المعتمدة" : "Cancel approved leave"}
                     </button>
@@ -1008,7 +1131,7 @@ export default function EmployeeExperienceRequestsPage() {
               </div>
             </article>
           ) : (
-            <article className="flex min-h-[500px] items-center justify-center rounded-[22px] border border-[var(--border-default)] bg-[var(--surface)] p-8 text-center shadow-[var(--shadow-small)]">
+            <article className="hidden min-h-[500px] items-center justify-center rounded-[22px] border border-[var(--border-default)] bg-[var(--surface)] p-8 text-center shadow-[var(--shadow-small)] xl:flex">
               <div>
                 <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-[var(--surface-muted)] text-[var(--text-muted)]">
                   <Inbox size={23} />
@@ -1048,14 +1171,14 @@ function KpiCard({
   };
 
   return (
-    <article className="flex min-h-[118px] min-w-0 flex-col justify-between rounded-[20px] border border-[var(--border-default)] bg-[var(--surface)] p-4 shadow-[var(--shadow-small)]">
+    <article className="flex min-h-[96px] min-w-0 flex-col justify-between rounded-[18px] border border-[var(--border-default)] bg-[var(--surface)] p-3 shadow-[var(--shadow-small)] sm:min-h-[118px] sm:rounded-[20px] sm:p-4">
       <span
-        className={`flex h-9 w-9 items-center justify-center rounded-xl ${toneClasses[tone]}`}
+        className={`flex h-8 w-8 items-center justify-center rounded-xl sm:h-9 sm:w-9 ${toneClasses[tone]}`}
       >
         {icon}
       </span>
-      <div className="mt-3 min-w-0">
-        <p className="text-2xl font-black tracking-[-0.04em] text-[var(--text-primary)]">
+      <div className="mt-2 min-w-0 sm:mt-3">
+        <p className="text-2xl font-black tabular-nums tracking-[-0.04em] text-[var(--text-primary)]">
           {value}
         </p>
         <p className="mt-0.5 truncate text-[11px] font-bold text-[var(--text-muted)] sm:text-xs">
@@ -1079,7 +1202,8 @@ function FilterButton({
     <button
       type="button"
       onClick={onClick}
-      className={`shrink-0 rounded-lg px-3 py-2 text-xs font-extrabold transition ${
+      aria-pressed={active}
+      className={`min-h-10 shrink-0 rounded-lg px-3.5 py-2 text-xs font-extrabold transition ${
         active
           ? "border-2 border-[var(--text-primary)] bg-[var(--surface-muted)] text-[var(--text-primary)]"
           : "border-2 border-transparent bg-[var(--surface-muted)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
@@ -1107,7 +1231,7 @@ function RequestListItem({
     <button
       type="button"
       onClick={onClick}
-      className={`group block w-full rounded-2xl border p-4 text-start transition ${
+      className={`group block w-full rounded-2xl border p-3.5 text-start transition active:bg-[var(--background)] sm:p-4 ${
         selected
           ? "border-blue-200 bg-[var(--brand-subtle)]"
           : "border-transparent bg-transparent hover:border-[var(--border-default)] hover:bg-[var(--background)]"
@@ -1136,18 +1260,18 @@ function RequestListItem({
             </div>
 
             <ChevronRight
-              size={16}
+              size={18}
               className={`mt-1 shrink-0 text-[var(--text-muted)] transition ${
                 locale === "ar" ? "rotate-180" : ""
-              } ${selected ? "text-[var(--brand-primary)]" : "opacity-50"}`}
+              } ${selected ? "text-[var(--brand-primary)]" : "opacity-60"}`}
             />
           </div>
 
-          <p className="mt-3 line-clamp-1 text-sm font-bold text-[var(--text-primary)]">
+          <p className="mt-2.5 line-clamp-1 text-sm font-bold text-[var(--text-primary)] sm:mt-3">
             {request.title}
           </p>
           {request.leaveTypeLabel && (
-            <span className="mt-2 inline-flex items-center rounded-md bg-[var(--brand-subtle)] px-2 py-1 text-[10px] font-extrabold text-[var(--brand-primary)]">
+            <span className="mt-2 inline-flex items-center rounded-md bg-[var(--brand-subtle)] px-2 py-1 text-[11px] font-extrabold text-[var(--brand-primary)]">
               {request.leaveTypeLabel}
             </span>
           )}
@@ -1155,11 +1279,17 @@ function RequestListItem({
           <div className="mt-3 flex flex-wrap items-center gap-2">
             <StatusBadge status={request.status} locale={locale} />
             {request.canDecide && (
-              <span className="inline-flex items-center rounded-full bg-[var(--brand-subtle)] px-2.5 py-1 text-[10px] font-extrabold text-[var(--brand-primary)]">
+              <span className="inline-flex items-center rounded-full bg-[var(--brand-subtle)] px-2.5 py-1 text-[11px] font-extrabold text-[var(--brand-primary)]">
                 {awaitingLabel}
               </span>
             )}
-            <span className="text-[10px] text-[var(--text-muted)]">
+            {request.attachment && (
+              <span className="inline-flex items-center gap-1 rounded-md bg-[var(--surface-muted)] px-2 py-1 text-[11px] font-extrabold text-[var(--text-secondary)]">
+                <FileText size={11} />
+                {locale === "ar" ? "مرفق" : "Attachment"}
+              </span>
+            )}
+            <span className="text-[11px] text-[var(--text-muted)]">
               {request.createdAt}
             </span>
           </div>
@@ -1188,21 +1318,23 @@ function BalanceStat({
   label,
   value,
   critical = false,
+  className = "",
 }: {
   label: string;
   value: number;
   critical?: boolean;
+  className?: string;
 }) {
   return (
-    <div className="rounded-xl border border-[var(--border-default)] bg-[var(--surface)] px-2 py-2.5 text-center">
+    <div className={`min-w-0 rounded-xl border border-[var(--border-default)] bg-[var(--surface)] px-2 py-2.5 text-center ${className}`}>
       <p
-        className={`text-base font-black ${
+        className={`text-base font-black tabular-nums ${
           critical ? "text-[var(--critical)]" : "text-[var(--text-primary)]"
         }`}
       >
         {value}
       </p>
-      <p className="mt-0.5 text-[10px] font-bold text-[var(--text-muted)]">
+      <p className="mt-0.5 break-words text-[11px] font-bold leading-4 text-[var(--text-muted)]">
         {label}
       </p>
     </div>
@@ -1232,7 +1364,7 @@ function StatusBadge({
 
   return (
     <span
-      className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[10px] font-extrabold ${classes[status]}`}
+      className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-extrabold ${classes[status]}`}
     >
       <span className="h-1.5 w-1.5 rounded-full bg-current" />
       {labels[status]}

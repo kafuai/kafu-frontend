@@ -71,7 +71,7 @@ export default function EmployeeExperiencePage() {
     requestType: RequestType;
   } {
     const value = message.toLowerCase();
-        if (value.includes("استئذان") || value.includes("استأذن") || value.includes("permission"))
+    if (value.includes("استئذان") || value.includes("استأذن") || value.includes("permission"))
     {
       return { category: "permission", requestType: "request" };
     }
@@ -135,8 +135,18 @@ export default function EmployeeExperiencePage() {
 
   useEffect(() => {
     loadMyRequests();
-    const interval = setInterval(loadMyRequests, 15000);
-    return () => clearInterval(interval);
+
+    // لا نحدّث والتبويب مخفي، ونحدّث فورًا عند الرجوع للتطبيق (الجوال يوقف التايمر بالخلفية)
+    const refresh = () => {
+      if (document.visibilityState === "visible") void loadMyRequests();
+    };
+    const interval = setInterval(refresh, 15000);
+    document.addEventListener("visibilitychange", refresh);
+
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener("visibilitychange", refresh);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -182,6 +192,14 @@ export default function EmployeeExperiencePage() {
       },
     ]);
     await loadMyRequests();
+  }
+
+  // على الجوال القائمة الجانبية تحت الشات: عند اختيار خدمة نكتب النص ونرجّع المستخدم للشات
+  function pickPrompt(value: string) {
+    setInput(value);
+    document
+      .getElementById("employee-chat")
+      ?.scrollIntoView({ behavior: "smooth", block: "start" });
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -252,20 +270,20 @@ export default function EmployeeExperiencePage() {
   return (
     <main
       dir={isArabic ? "rtl" : "ltr"}
-      className="min-h-[calc(100vh-64px)] bg-[var(--background)] px-4 py-5 sm:px-6 lg:px-8"
+      className="min-h-[calc(100dvh-64px)] bg-[var(--background)] px-4 py-4 sm:px-6 sm:py-5 lg:px-8"
     >
-      <div className="mx-auto flex w-full max-w-[1500px] flex-col gap-5">
-        
+      <div className="mx-auto flex w-full max-w-[1500px] flex-col gap-4 sm:gap-5">
+
         <PageHeader isArabic={isArabic} />
 
-        <LeaveBalanceCard 
-          balance={balance} 
-          initialLoading={initialLoading} 
-          isArabic={isArabic} 
+        <LeaveBalanceCard
+          balance={balance}
+          initialLoading={initialLoading}
+          isArabic={isArabic}
         />
 
-        <section className="grid min-h-[680px] grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1fr)_360px]">
-          
+        <section className="grid grid-cols-1 gap-4 sm:gap-5 xl:min-h-[680px] xl:grid-cols-[minmax(0,1fr)_360px]">
+
           <ChatArea
             isArabic={isArabic}
             messages={messages}
@@ -285,17 +303,17 @@ export default function EmployeeExperiencePage() {
             initialLoading={initialLoading}
             selectedCategory={selectedCategory}
             setSelectedCategory={setSelectedCategory}
-            setInput={setInput}
+            setInput={pickPrompt}
           />
-          
+
         </section>
 
         {/* Footer Note */}
-        <div className="flex items-center justify-center gap-2 pb-2 text-[10px] text-slate-400">
-          <CheckCircle2 size={12} className="text-emerald-500" />
+        <div className="flex items-center justify-center gap-2 pb-2 text-center text-[11px] text-slate-400">
+          <CheckCircle2 size={12} className="shrink-0 text-emerald-500" />
           {copy.footerNote}
         </div>
-        
+
       </div>
     </main>
   );
