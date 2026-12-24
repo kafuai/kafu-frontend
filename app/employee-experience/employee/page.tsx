@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState } from "react";
 import { CheckCircle2 } from "lucide-react";
 import { useLocalization } from "@/components/localization/LocalizationContext";
 
@@ -9,10 +9,18 @@ import PageHeader from "@/components/employee-experience/employee/PageHeader";
 import LeaveBalanceCard from "@/components/employee-experience/employee/LeaveBalanceCard";
 import ChatArea from "@/components/employee-experience/employee/ChatArea";
 import Sidebar from "@/components/employee-experience/employee/Sidebar";
+import { useAssistantChat } from "@/components/employee-experience/employee/useAssistantChat";
 
 // Hooks & Types
 import { useAppCopy } from "@/components/employee-experience/employee/useAppCopy";
-import { ChatMessage, HRRequest, HRRequestStatus, LeaveBalance, RequestCategory, RequestType, SickFormState } from "@/components/employee-experience/employee/types";
+import {
+  ChatMessage,
+  HRRequest,
+  HRRequestStatus,
+  LeaveBalance,
+  RequestCategory,
+  SickFormState,
+} from "@/components/employee-experience/employee/types";
 
 export default function EmployeeExperiencePage() {
   const { locale } = useLocalization();
@@ -64,43 +72,6 @@ export default function EmployeeExperiencePage() {
     if (status === "rejected") return "rejected";
     if (status === "cancelled") return "cancelled";
     return "pending";
-  }
-
-  function classifyMessage(message: string): {
-    category: RequestCategory;
-    requestType: RequestType;
-  } {
-    const value = message.toLowerCase();
-    if (value.includes("استئذان") || value.includes("استأذن") || value.includes("permission"))
-    {
-      return { category: "permission", requestType: "request" };
-    }
-    if (
-      value.includes("إجاز") || value.includes("اجاز") || value.includes("leave") ||
-      value.includes("vacation") || value.includes("عطلة")
-    ) {
-      return { category: "leave", requestType: "request" };
-    }
-    if (
-      value.includes("خطاب") || value.includes("تعريف") || value.includes("شهادة") ||
-      value.includes("employment") || value.includes("certificate")
-    ) {
-      return { category: "employment_letter", requestType: "request" };
-    }
-    if (
-      value.includes("تحديث") || value.includes("تعديل") || value.includes("بيانات") ||
-      value.includes("update") || value.includes("change my")
-    ) {
-      return { category: "data_update", requestType: "request" };
-    }
-    if (
-      value.includes("كيف") || value.includes("كم") || value.includes("هل") ||
-      value.includes("ما هي") || value.includes("متى") || value.includes("why") ||
-      value.includes("how") || value.includes("what") || value.includes("?")
-    ) {
-      return { category: "employee_inquiry", requestType: "inquiry" };
-    }
-    return { category: "general", requestType: "request" };
   }
 
   async function loadMyRequests() {
@@ -202,70 +173,16 @@ export default function EmployeeExperiencePage() {
       ?.scrollIntoView({ behavior: "smooth", block: "start" });
   }
 
-  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const message = input.trim();
-    if (!message || isTyping) return;
-
-    const optimisticClassification = classifyMessage(message);
-
-    const userMessage: ChatMessage = {
-      id: `user-${Date.now()}`,
-      type: "user",
-      content: message,
-      category: optimisticClassification.category,
-      requestType: optimisticClassification.requestType,
-      time: getTime(),
-    };
-
-    setMessages((current) => [...current, userMessage]);
-    setInput("");
-    setIsTyping(true);
-
-    try {
-      const response = await fetch("/api/employee-experience", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ message, locale: isArabic ? "ar" : "en" }),
-      });
-
-      const payload = await response.json();
-
-      if (!response.ok) {
-        throw new Error(payload.error ?? copy.processFailedFallback);
-      }
-
-      const realCategory = payload.data?.classification?.category ?? optimisticClassification.category;
-      const realRequestType = payload.data?.classification?.kind ?? optimisticClassification.requestType;
-
-      const assistantMessage: ChatMessage = {
-        id: `assistant-${Date.now()}`,
-        type: "assistant",
-        content: String(payload.data?.message ?? copy.requestReceivedFallback),
-        category: realCategory,
-        requestType: realRequestType,
-        time: getTime(),
-        sickForm: payload.data?.nextAction === "sick_leave_form" ? "open" : undefined,
-        permissionForm: payload.data?.nextAction === "permission_form" ? "open" : undefined,
-      };
-
-      setMessages((current) => [...current, assistantMessage]);
-
-      if (payload.data?.requestId) {
-        await loadMyRequests();
-      }
-    } catch (error) {
-      const assistantMessage: ChatMessage = {
-        id: `assistant-${Date.now()}`,
-        type: "assistant",
-        content: error instanceof Error ? error.message : copy.genericErrorFallback,
-        time: getTime(),
-      };
-      setMessages((current) => [...current, assistantMessage]);
-    } finally {
-      setIsTyping(false);
-    }
-  }
+  const { handleSubmit, confirmAction, dismissAction } = useAssistantChat({
+    isArabic,
+    messages,
+    setMessages,
+    input,
+    setInput,
+    isTyping,
+    setIsTyping,
+    reloadRequests: loadMyRequests,
+  });
 
   return (
     <main
@@ -291,6 +208,8 @@ export default function EmployeeExperiencePage() {
             setInput={setInput}
             isTyping={isTyping}
             handleSubmit={handleSubmit}
+            confirmAction={confirmAction}
+            dismissAction={dismissAction}
             setSickFormState={setSickFormState}
             handleSickSuccess={handleSickSuccess}
             setPermissionFormState={setPermissionFormState}

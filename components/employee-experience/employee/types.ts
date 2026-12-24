@@ -20,6 +20,7 @@ export type ChatMessage = {
   time: string;
   sickForm?: SickFormState;
   permissionForm?: SickFormState;
+  pending?: { token: string; summary: string };
 };
 
 export type HRRequestStatus = "pending" | "approved" | "rejected" | "cancelled";

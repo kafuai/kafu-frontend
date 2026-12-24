@@ -176,6 +176,32 @@ export class EmployeeExperienceAgent {
     };
   }
 
+    /** Same checks as the chat leave flow, with structured input. dryRun validates only. */
+  async submitLeave(
+    p: { employeeId: string; organizationId: string; companyId: string; type: LeaveType; startDate: number; endDate: number; reason: string },
+    lang: "ar" | "en",
+    dryRun = false,
+  ): Promise<{ requestId?: string }> {
+    if (p.type === "sick" || p.type === "other") {
+      throw new LeaveValidationError([lang === "en" ? "This leave type cannot be submitted here." : "لا يمكن تقديم هذا النوع من هنا."]);
+    }
+    if (await this.leaveManager.hasPendingRequest(p.organizationId, p.employeeId)) {
+      throw new LeaveValidationError([
+        lang === "en" ? "You already have a pending leave request." : "لديك طلب إجازة قيد المراجعة بالفعل.",
+      ]);
+    }
+    const validation = new LeaveValidator().validate(p, Date.now(), lang);
+    if (!validation.valid) throw new LeaveValidationError(validation.errors);
+    await this.leaveManager.assertNoApprovedOverlap(p, lang);
+
+    const blocked = await this.evaluatePolicyForLeave({ ...p, message: p.reason }, p.type, p, lang);
+    if (blocked) throw new LeaveValidationError([blocked.message]);
+    if (dryRun) return {};
+
+    const leave = await this.leaveManager.request(p, lang);
+    return { requestId: leave.id };
+  }
+
     async submitSickLeave(params: {
     employeeId: string;
     organizationId: string;

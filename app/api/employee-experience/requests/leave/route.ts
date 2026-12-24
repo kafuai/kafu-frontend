@@ -2,9 +2,13 @@ import "server-only";
 import { NextResponse } from "next/server";
 
 import { createSupabaseServerClient } from "@/lib/supabase-auth/server";
+import { createSupabaseAdminClient } from "@/lib/supabase-auth/admin";
 import { resolveWorkspaceIdentity } from "@/lib/workspace-identity/tenantResolver";
+import { hasPermission } from "@/lib/rbac/authorization";
+import { PERMISSIONS } from "@/lib/rbac/permissions";
 import { PolicyManager } from "@/src/enterprise/business/policies/policyManager";
 import { EmploymentLetterManager } from "@/src/enterprise/business/employmentLetters/employmentLetterManager";
+import { createApprovalEngine } from "@/src/enterprise/business/approvals";
 import { EmployeeExperienceAgent } from "@/src/enterprise/ai/agents/employeeExperience/employeeExperience";
 import { createEmployeeExperienceAgentProfile } from "@/src/enterprise/ai/agents/employeeExperience/employeeExperienceAgentProfile";
 import {
@@ -18,6 +22,10 @@ export async function POST(request: Request) {
     const supabase = await createSupabaseServerClient();
     // Identity only from the session — never from the form.
     const identity = await resolveWorkspaceIdentity(supabase);
+
+    if (!hasPermission(identity.role ?? "", PERMISSIONS.EMPLOYEE_EXPERINCE_USE)) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
 
     const form = await request.formData();
     const lang: "ar" | "en" = form.get("locale") === "ar" ? "ar" : "en";
@@ -57,6 +65,16 @@ export async function POST(request: Request) {
       file: form.get("certificate"),
       locale: lang,
     });
+    // The request is already saved: a workflow failure must not fail the submission.
+    try {
+      await createApprovalEngine(createSupabaseAdminClient()).start(
+        identity.organizationId,
+        "leave",
+        result.requestId,
+      );
+    } catch (approvalError) {
+      console.error("Approval workflow could not start for sick leave:", result.requestId, approvalError);
+    }
 
     return NextResponse.json({ data: { type: "leave_request", ...result } }, { status: 201 });
   } catch (error) {

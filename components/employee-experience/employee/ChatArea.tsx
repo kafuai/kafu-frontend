@@ -17,6 +17,8 @@ export default function ChatArea({
   handleSickSuccess,
   setPermissionFormState,
   handlePermissionSuccess,
+  confirmAction,
+  dismissAction,
 }: {
   isArabic: boolean;
   messages: ChatMessage[];
@@ -28,6 +30,8 @@ export default function ChatArea({
   handleSickSuccess: (id: string, text: string) => void;
   setPermissionFormState: (id: string, state: SickFormState) => void;
   handlePermissionSuccess: (id: string, text: string) => void;
+  confirmAction: (id: string, token: string) => void;
+  dismissAction: (id: string) => void;
 }) {
   const { copy, categoryLabels } = useAppCopy(isArabic);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -98,6 +102,22 @@ export default function ChatArea({
                         {index !== message.content.split("\n").length - 1 && <br />}
                       </span>
                     ))}
+
+                    {message.pending && (
+                      <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50 p-3">
+                        <p className="text-xs font-semibold text-slate-700">{message.pending.summary}</p>
+                        <div className="mt-2 flex gap-2">
+                          <button type="button" disabled={isTyping} onClick={() => confirmAction(message.id, message.pending!.token)}
+                            className="rounded-lg bg-[var(--brand-primary)] px-4 py-1.5 text-xs font-semibold text-white disabled:opacity-40">
+                            {isArabic ? "تأكيد الإرسال" : "Confirm"}
+                          </button>
+                          <button type="button" onClick={() => dismissAction(message.id)}
+                            className="rounded-lg border border-slate-200 bg-white px-4 py-1.5 text-xs font-medium text-slate-600">
+                            {isArabic ? "إلغاء" : "Cancel"}
+                          </button>
+                        </div>
+                      </div>
+                    )}
 
                     {message.sickForm && (
                       <SickLeaveForm

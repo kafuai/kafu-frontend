@@ -65,12 +65,13 @@ export interface CreatePermissionInput {
   employeeId: string;
   organizationId: string;
   companyId: string;
-  date: string;      // تاريخ يوم العمل YYYY-MM-DD
+  date: string;      
   kind?: PermissionKind;
   startTime: string;
   endTime: string; 
   reason: string;
   lang?: "ar" | "en";
+  dryRun?: boolean; // validate only, nothing is saved
 }
 
 type Row = {
@@ -200,6 +201,17 @@ export class PermissionManager {
       .eq("request_data->>permission_date", input.date).limit(1);
     if (dupError) throw new Error(`Unable to verify permission requests: ${dupError.message}`);
     if (dup?.length) throw err("dup");
+    if (input.dryRun) {
+      return mapRow({
+        id: "", user_id: input.employeeId, organization_id: input.organizationId,
+        status: "pending", description: reason, created_at: new Date().toISOString(),
+        reviewed_by: null, reviewed_at: null, response_data: null,
+        request_data: {
+          kind, permission_date: input.date, start_time: startTime, end_time: endTime,
+          scheduled_minutes: s.scheduledMinutes,
+        },
+      });
+    }
 
     const iso = (ms: number) => new Date(ms).toISOString();
     const { data, error } = await this.supabase
