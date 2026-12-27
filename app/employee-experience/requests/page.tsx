@@ -1,24 +1,10 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  Activity,
-  ArrowLeft,
-  ArrowRight,
-  Bot,
-  CalendarDays,
-  Check,
-  CheckCircle2,
-  ChevronRight,
-  CircleAlert,
-  Inbox,
-  FileText,
-  Loader2,
-  MessageSquareText,
-  Search,
-  Sparkles,
-  UserRound,
-  X,
+  Activity, ArrowLeft, ArrowRight, Bot, CalendarDays, Check, CheckCircle2, ChevronRight,
+  CircleAlert, Inbox, FileText, Loader2, MessageSquareText, RefreshCw, Search, Sparkles,
+  UserRound, X,
 } from "lucide-react";
 
 import { useLocalization } from "@/components/localization/LocalizationContext";
@@ -38,11 +24,6 @@ type PermissionInfo = {
     leave_days: number; leave_year: number; salary_days: number; salary_amount: number;
   } | null;
 };
-
-function formatShortReference(id: string): string {
-  const shortId = id.replace(/-/g, "").slice(-6).toUpperCase();
-  return `REQ-${shortId}`;
-}
 
 type ApprovalStepView = {
   order: number;
@@ -67,6 +48,17 @@ type ApprovalInfo = {
   steps: ApprovalStepView[];
 };
 
+type LeaveBalanceInfo = {
+  year: number;
+  allowance: number;
+  approved: number;
+  pending: number;
+  used: number;
+  remaining: number;
+  requested: number;
+  remainingAfter: number;
+};
+
 type EmployeeRequest = {
   id: string;
   employeeId: string;
@@ -82,7 +74,6 @@ type EmployeeRequest = {
   attachment?: { fileName: string; mimeType: string; sizeBytes: number } | null;
   approval: ApprovalInfo | null;
   canDecide: boolean;
-  permissionInfo?: PermissionInfo | null;
   Permission?: PermissionInfo | null;
 };
 
@@ -106,16 +97,21 @@ type ApiLeaveRequest = {
   permission?: PermissionInfo | null;
 };
 
-type LeaveBalanceInfo = {
-  year: number;
-  allowance: number;
-  approved: number;
-  pending: number;
-  used: number;
-  remaining: number;
-  requested: number;
-  remainingAfter: number;
+type PageData = {
+  data: ApiLeaveRequest[];
+  canManage: boolean;
+  stats: { pending: number; approved: number; rejected: number };
+  total: number;
+  totalPages: number;
+  page: number;
 };
+
+const PAGE_SIZE = 5;
+const CACHE_TTL_MS = 2 * 60 * 1000;
+
+function formatShortReference(id: string): string {
+  return `REQ-${id.replace(/-/g, "").slice(-6).toUpperCase()}`;
+}
 
 /* -------------------------------------------------------------------------- */
 /*                                Main Page                                   */
@@ -125,24 +121,26 @@ export default function EmployeeExperienceRequestsPage() {
   const { locale } = useLocalization();
   const isArabic = locale === "ar";
 
-  const [rawRequests, setRawRequests] = useState<ApiLeaveRequest[]>([]);
-  const [canManage, setCanManage] = useState(false);
-  const [loadState, setLoadState] = useState<"loading" | "loaded" | "error">("loading");
-  const [loadError, setLoadError] = useState<string>("");
+  const [pageData, setPageData] = useState<PageData | null>(null);
+  const [page, setPage] = useState(1);
+  const [isFetching, setIsFetching] = useState(true);
+  const [loadError, setLoadError] = useState("");
+  const [reloadKey, setReloadKey] = useState(0);
+  const cacheRef = useRef(new Map<string, { at: number; value: PageData }>());
 
-  const [selectedRequestId, setSelectedRequestId] = useState<string>("");
+  const [selectedRequestId, setSelectedRequestId] = useState("");
   const [actionState, setActionState] = useState<"idle" | "working">("idle");
   const [actionMessage, setActionMessage] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
   const [note, setNote] = useState("");
 
   const [search, setSearch] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<RequestStatus | "all">("all");
   const [deductionType, setDeductionType] = useState<"none" | "half_day" | "full_day" | "hours">("none");
   const [deductionHours, setDeductionHours] = useState("1");
 
-  // جوال/تابلت: التفاصيل تفتح بشاشة كاملة (على xl تظهر بجانب القائمة دائمًا)
+  // جوال/تابلت: التفاصيل تفتح بشاشة كاملة
   const [detailOpen, setDetailOpen] = useState(false);
-  // المرفق: حالته وخطؤه داخل شاشة التفاصيل (خطأ الصفحة العام يختبئ خلفها على الجوال)
   const [attachBusy, setAttachBusy] = useState(false);
   const [attachError, setAttachError] = useState("");
 
@@ -173,7 +171,6 @@ export default function EmployeeExperienceRequestsPage() {
   };
 
   const approverTypeLabels: Record<string, string> = {
-    // direct_manager: isArabic ? "المدير المباشر" : "Direct manager",
     department_manager: isArabic ? "مدير القسم" : "Department manager",
     specific_user: isArabic ? "مستخدم محدد" : "Specific user",
     role: isArabic ? "دور" : "Role",
@@ -228,8 +225,7 @@ export default function EmployeeExperienceRequestsPage() {
           : isCorrection && item.correctionType
             ? correctionTypeLabels[item.correctionType] ?? item.correctionType
             : undefined,
-      leaveBalance:
-        isLeave && item.status === "pending" ? item.leaveBalance ?? null : null,
+      leaveBalance: isLeave && item.status === "pending" ? item.leaveBalance ?? null : null,
       attachment: isLeave ? item.attachment ?? null : null,
       approval: item.approval ?? null,
       canDecide: item.canDecide === true,
@@ -237,86 +233,104 @@ export default function EmployeeExperienceRequestsPage() {
   }
 
   const requests = useMemo(
-    () => rawRequests.map(mapApiRequest),
+    () => (pageData?.data ?? []).map(mapApiRequest),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [rawRequests, isArabic],
+    [pageData, isArabic],
   );
 
-  async function openLeaveAttachment(requestId: string) {
-    if (attachBusy) return;
-    setAttachBusy(true);
-    setAttachError("");
+  const canManage = pageData?.canManage === true;
+  const stats = pageData?.stats ?? { pending: 0, approved: 0, rejected: 0 };
+  const total = pageData?.total ?? 0;
+  const totalPages = pageData?.totalPages ?? 1;
+  const loadState = loadError ? "error" : pageData ? "loaded" : "loading";
 
-    // على الجوال (خصوصًا iOS) المتصفح يحجب window.open إذا جاء بعد await.
-    // نفتح تبويبًا فارغًا فورًا داخل ضغطة المستخدم، ثم نوجّهه للرابط بعد وصوله.
-    const popup = window.open("", "_blank");
-
-    try {
-      const response = await fetch(`/api/employee-experience/requests/${requestId}/attachment`, { cache: "no-store" });
-      const payload = await response.json();
-      if (!response.ok || !payload.data?.url) throw new Error(payload.error || "Unable to open attachment");
-
-      if (popup) {
-        popup.opener = null;
-        popup.location.href = payload.data.url;
-      } else {
-        // المتصفح منع التبويب الجديد: نفتح الرابط في نفس التبويب
-        window.location.href = payload.data.url;
-      }
-    } catch (error) {
-      popup?.close();
-      setAttachError(error instanceof Error ? error.message : (isArabic ? "تعذر فتح المرفق" : "Unable to open attachment"));
-    } finally {
-      setAttachBusy(false);
-    }
-  }
-
-  async function loadRequests() {
-    setLoadState((current) => (current === "loaded" ? current : "loading"));
-    setLoadError("");
-
-    try {
-      const response = await fetch("/api/employee-experience", { method: "GET" });
-      const payload = await response.json();
-
-      if (!response.ok) {
-        throw new Error(
-          payload.error ??
-            (isArabic ? "تعذر تحميل الطلبات." : "Unable to load requests."),
-        );
-      }
-
-      const raw = (payload.data ?? []) as ApiLeaveRequest[];
-      setRawRequests(raw);
-      setCanManage(payload.canManage === true);
-
-      // Prefer the request waiting for this user's decision.
-      setSelectedRequestId(
-        (current) =>
-          current ||
-          raw.find((r) => r.canDecide)?.id ||
-          raw[0]?.id ||
-          "",
-      );
-      setLoadState("loaded");
-    } catch (error) {
-      setLoadError(
-        error instanceof Error
-          ? error.message
-          : isArabic
-            ? "تعذر تحميل الطلبات."
-            : "Unable to load requests.",
-      );
-      setLoadState("error");
-    }
-  }
+  /* ------------------------------ Loading + cache ----------------------------- */
 
   useEffect(() => {
-    loadRequests();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    const timer = setTimeout(() => setDebouncedSearch(search.trim()), 350);
+    return () => clearTimeout(timer);
+  }, [search]);
 
-  // قفل تمرير الصفحة خلف شاشة التفاصيل (على الشاشات الأصغر من xl فقط)
+  useEffect(() => {
+    let cancelled = false;
+    const keyFor = (p: number) => JSON.stringify([statusFilter, debouncedSearch, p]);
+
+    function apply(value: PageData) {
+      setPageData(value);
+      setSelectedRequestId((current) =>
+        value.data.some((r) => r.id === current)
+          ? current
+          : value.data.find((r) => r.canDecide)?.id ?? value.data[0]?.id ?? "",
+      );
+      if (value.data.length === 0) setDetailOpen(false);
+      if (value.page !== page) setPage(value.page);
+    }
+
+    async function load() {
+      setLoadError("");
+
+      const cached = cacheRef.current.get(keyFor(page));
+      if (cached && Date.now() - cached.at < CACHE_TTL_MS) {
+        apply(cached.value);
+        setIsFetching(false);
+        return;
+      }
+
+      setIsFetching(true);
+      try {
+        const params = new URLSearchParams({
+          page: String(page),
+          pageSize: String(PAGE_SIZE),
+          status: statusFilter,
+          search: debouncedSearch,
+        });
+        const response = await fetch(`/api/employee-experience?${params}`, { cache: "no-store" });
+        const payload = await response.json();
+        if (!response.ok) {
+          throw new Error(payload.error ?? (isArabic ? "تعذر تحميل الطلبات." : "Unable to load requests."));
+        }
+        if (cancelled) return;
+
+        const value = payload as PageData;
+        cacheRef.current.set(keyFor(value.page), { at: Date.now(), value });
+        apply(value);
+      } catch (error) {
+        if (cancelled) return;
+        setLoadError(error instanceof Error ? error.message : (isArabic ? "تعذر تحميل الطلبات." : "Unable to load requests."));
+      }
+      if (!cancelled) setIsFetching(false);
+    }
+
+    void load();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [page, statusFilter, debouncedSearch, reloadKey]);
+
+  // بعد أي تغيير في البيانات نمسح الكاش كله ونعيد تحميل الصفحة الحالية
+  function refresh() {
+    cacheRef.current.clear();
+    setIsFetching(true);
+    setReloadKey((k) => k + 1);
+  }
+
+  function changeFilter(value: RequestStatus | "all") {
+    setStatusFilter(value);
+    setPage(1);
+    setActionMessage(null);
+  }
+
+  const selectedRequest =
+    requests.find((request) => request.id === selectedRequestId) ?? requests[0] ?? null;
+
+  // لا ننقل ملاحظة أو خصم من طلب إلى طلب آخر
+  useEffect(() => {
+    setNote("");
+    setDeductionType("none");
+    setAttachError("");
+  }, [selectedRequest?.id]);
+
   useEffect(() => {
     if (!detailOpen) return;
     const mq = window.matchMedia("(max-width: 1279px)");
@@ -331,7 +345,6 @@ export default function EmployeeExperienceRequestsPage() {
     };
   }, [detailOpen]);
 
-  // Escape يغلق شاشة التفاصيل
   useEffect(() => {
     if (!detailOpen) return;
     const onKey = (e: KeyboardEvent) => {
@@ -341,18 +354,43 @@ export default function EmployeeExperienceRequestsPage() {
     return () => window.removeEventListener("keydown", onKey);
   }, [detailOpen]);
 
+  /* ---------------------------------- Actions --------------------------------- */
+
+  async function openLeaveAttachment(requestId: string) {
+    if (attachBusy) return;
+    setAttachBusy(true);
+    setAttachError("");
+
+    // على الجوال المتصفح يحجب window.open بعد await، فنفتح التبويب فورًا
+    const popup = window.open("", "_blank");
+
+    try {
+      const response = await fetch(`/api/employee-experience/requests/${requestId}/attachment`, { cache: "no-store" });
+      const payload = await response.json();
+      if (!response.ok || !payload.data?.url) throw new Error(payload.error || "Unable to open attachment");
+
+      if (popup) {
+        popup.opener = null;
+        popup.location.href = payload.data.url;
+      } else {
+        window.location.href = payload.data.url;
+      }
+    } catch (error) {
+      popup?.close();
+      setAttachError(error instanceof Error ? error.message : (isArabic ? "تعذر فتح المرفق" : "Unable to open attachment"));
+    } finally {
+      setAttachBusy(false);
+    }
+  }
+
   const copy = {
     pageEyebrow: isArabic ? "تجربة الموظف" : "EMPLOYEE EXPERIENCE",
-    pageTitle: isArabic
-      ? "مركز عمليات الموارد البشرية"
-      : "HR Operations Center",
+    pageTitle: isArabic ? "مركز عمليات الموارد البشرية" : "HR Operations Center",
     pageDescription: isArabic
       ? "راجع الطلبات التي تنتظر قرارك حسب مسار الموافقات المعتمد في شركتك."
       : "Review the requests waiting for your decision, following your company's approval workflow.",
     live: isArabic ? "النظام يعمل" : "System operational",
-    manager: isArabic
-      ? "مدير تجربة الموظف"
-      : "Employee Experience Manager",
+    manager: isArabic ? "مدير تجربة الموظف" : "Employee Experience Manager",
     managerDescription: isArabic
       ? "يستقبل طلبات الموظفين وينشئها في النظام، ويوجّهها لكل موافق حسب مسار الموافقات."
       : "Receives employee requests, creates them in the system, and routes them to each approver following the approval workflow.",
@@ -360,17 +398,13 @@ export default function EmployeeExperienceRequestsPage() {
     requestsDescription: isArabic
       ? "الطلبات التي تخصك أو تمر عبر مسار موافقتك."
       : "Requests assigned to you or passing through your approval path.",
-    searchPlaceholder: isArabic
-      ? "ابحث باسم الموظف أو رقم الطلب..."
-      : "Search employee name or request ID...",
+    searchPlaceholder: isArabic ? "ابحث باسم الموظف أو رقم الطلب..." : "Search employee name or request ID...",
     all: isArabic ? "الكل" : "All",
     pending: isArabic ? "بانتظار المراجعة" : "Pending",
     approved: isArabic ? "تمت الموافقة" : "Approved",
     rejected: isArabic ? "مرفوض" : "Rejected",
     noRequests: isArabic ? "لا توجد طلبات مطابقة." : "No matching requests.",
-    selectRequest: isArabic
-      ? "اختر طلبًا لعرض التفاصيل"
-      : "Select a request to view details",
+    selectRequest: isArabic ? "اختر طلبًا لعرض التفاصيل" : "Select a request to view details",
     employee: isArabic ? "الموظف" : "Employee",
     employeeId: isArabic ? "اسم الموظف" : "Employee name",
     request: isArabic ? "الطلب" : "Request",
@@ -381,12 +415,8 @@ export default function EmployeeExperienceRequestsPage() {
       : "Review the employee request and approve or reject it.",
     approve: isArabic ? "موافقة" : "Approve",
     reject: isArabic ? "رفض" : "Reject",
-    notePlaceholder: isArabic
-      ? "ملاحظة القرار (إلزامية عند الرفض)"
-      : "Decision note (required when rejecting)",
-    notYourTurn: isArabic
-      ? "ليس لديك إجراء حاليًا على هذا الطلب."
-      : "You have no action to take on this request right now.",
+    notePlaceholder: isArabic ? "ملاحظة القرار (إلزامية عند الرفض)" : "Decision note (required when rejecting)",
+    notYourTurn: isArabic ? "ليس لديك إجراء حاليًا على هذا الطلب." : "You have no action to take on this request right now.",
     approvalPath: isArabic ? "مسار الموافقة" : "Approval path",
     step: isArabic ? "الخطوة" : "Step",
     optional: isArabic ? "اختيارية" : "optional",
@@ -399,9 +429,7 @@ export default function EmployeeExperienceRequestsPage() {
     retry: isArabic ? "إعادة المحاولة" : "Retry",
     saved: isArabic ? "تم حفظ القرار." : "Decision saved.",
     loading: isArabic ? "جارٍ تحميل الطلبات..." : "Loading requests...",
-    loadErrorTitle: isArabic
-      ? "تعذر تحميل الطلبات"
-      : "Couldn't load requests",
+    loadErrorTitle: isArabic ? "تعذر تحميل الطلبات" : "Couldn't load requests",
     actionFailed: isArabic ? "تعذر تنفيذ الإجراء." : "Action failed.",
     createdAt: isArabic ? "تاريخ الإنشاء" : "Created",
     leaveType: isArabic ? "نوع الإجازة" : "Leave type",
@@ -411,41 +439,10 @@ export default function EmployeeExperienceRequestsPage() {
     balancePending: isArabic ? "معلّق (طلبات أخرى)" : "Other pending",
     balanceRequested: isArabic ? "المطلوب الآن" : "Requested now",
     balanceAfter: isArabic ? "المتبقي بعد الموافقة" : "Remaining if approved",
-    retryRequests: isArabic ? "إعادة المحاولة" : "Retry",
+    previous: isArabic ? "السابق" : "Previous",
+    next: isArabic ? "التالي" : "Next",
+    refresh: isArabic ? "تحديث" : "Refresh",
   };
-
-  const selectedRequest =
-    requests.find((request) => request.id === selectedRequestId) ??
-    requests[0] ??
-    null;
-
-  const filteredRequests = useMemo(() => {
-    const normalizedSearch = search.trim().toLowerCase();
-
-    return requests.filter((request) => {
-      const matchesStatus =
-        statusFilter === "all" || request.status === statusFilter;
-
-      if (!matchesStatus) return false;
-      if (!normalizedSearch) return true;
-
-      return [
-        request.id,
-        formatShortReference(request.id),
-        request.employeeId,
-        request.employeeName,
-        request.description,
-      ].some((value) => value.toLowerCase().includes(normalizedSearch));
-    });
-  }, [requests, search, statusFilter]);
-
-  const stats = useMemo(() => {
-    return {
-      pending: requests.filter((r) => r.status === "pending").length,
-      approved: requests.filter((r) => r.status === "approved").length,
-      rejected: requests.filter((r) => r.status === "rejected").length,
-    };
-  }, [requests]);
 
   async function handleCancelApprovedLeave(target: EmployeeRequest) {
     const confirmed = window.confirm(isArabic
@@ -460,7 +457,7 @@ export default function EmployeeExperienceRequestsPage() {
       const payload = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(payload.error ?? copy.actionFailed);
       setActionMessage({ kind: "ok", text: copy.saved });
-      await loadRequests();
+      refresh();
     } catch (error) {
       setActionMessage({ kind: "error", text: error instanceof Error ? error.message : copy.actionFailed });
     } finally {
@@ -468,10 +465,7 @@ export default function EmployeeExperienceRequestsPage() {
     }
   }
 
-  async function handleDecision(
-    target: EmployeeRequest,
-    decision: "approve" | "reject",
-  ) {
+  async function handleDecision(target: EmployeeRequest, decision: "approve" | "reject") {
     setActionState("working");
     setActionMessage(null);
     const deduction =
@@ -485,7 +479,6 @@ export default function EmployeeExperienceRequestsPage() {
       let response: Response;
 
       if (target.approval) {
-        // Request runs through the company's approval workflow.
         response = await fetch(`/api/approvals/${target.approval.instanceId}/decision`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -496,7 +489,6 @@ export default function EmployeeExperienceRequestsPage() {
           }),
         });
       } else {
-        // No workflow: direct HR approval (same endpoints as before).
         const basePath =
           target.requestType === "employment_letter"
             ? "/api/employee-experience/letters"
@@ -510,10 +502,7 @@ export default function EmployeeExperienceRequestsPage() {
       }
 
       const payload = await response.json().catch(() => ({}));
-
-      if (!response.ok) {
-        throw new Error(payload.error ?? copy.actionFailed);
-      }
+      if (!response.ok) throw new Error(payload.error ?? copy.actionFailed);
 
       setNote("");
       setActionMessage(
@@ -521,15 +510,11 @@ export default function EmployeeExperienceRequestsPage() {
           ? { kind: "error", text: copy.effectFailed }
           : { kind: "ok", text: copy.saved },
       );
-      await loadRequests();
     } catch (error) {
       console.error(`Failed to ${decision} request:`, error);
-      setActionMessage({
-        kind: "error",
-        text: error instanceof Error ? error.message : copy.actionFailed,
-      });
-      await loadRequests(); // state may have changed (someone else decided)
+      setActionMessage({ kind: "error", text: error instanceof Error ? error.message : copy.actionFailed });
     } finally {
+      refresh(); // state may have changed (someone else decided)
       setActionState("idle");
     }
   }
@@ -541,29 +526,25 @@ export default function EmployeeExperienceRequestsPage() {
       const response = await fetch(`/api/approvals/${instanceId}/retry`, { method: "POST" });
       const payload = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(payload.error ?? copy.actionFailed);
-      await loadRequests();
+      refresh();
     } catch (error) {
-      setActionMessage({
-        kind: "error",
-        text: error instanceof Error ? error.message : copy.actionFailed,
-      });
+      setActionMessage({ kind: "error", text: error instanceof Error ? error.message : copy.actionFailed });
     } finally {
       setActionState("idle");
     }
   }
 
+  const busy = actionState === "working" || isFetching;
   const BackIcon = isArabic ? ArrowRight : ArrowLeft;
+  const PrevIcon = isArabic ? ArrowRight : ArrowLeft;
+  const NextIcon = isArabic ? ArrowLeft : ArrowRight;
 
-  // التفاصيل: شاشة كاملة على الجوال/التابلت، وبطاقة عادية على xl
   const detailShell = `min-w-0 bg-[var(--surface)] ${
     detailOpen ? "fixed inset-0 z-[120] overflow-y-auto overscroll-contain" : "hidden"
   } xl:static xl:z-auto xl:block xl:overflow-hidden xl:rounded-[22px] xl:border xl:border-[var(--border-default)] xl:shadow-[var(--shadow-small)]`;
 
   return (
-    <main
-      dir={isArabic ? "rtl" : "ltr"}
-      className="min-h-[calc(100dvh-64px)] bg-[var(--background)]"
-    >
+    <main dir={isArabic ? "rtl" : "ltr"} className="min-h-[calc(100dvh-64px)] bg-[var(--background)]">
       <div className="mx-auto w-full max-w-[1600px] px-4 py-4 sm:px-6 sm:py-6 lg:px-8 lg:py-8">
         {/* Header */}
         <header className="mb-4 flex flex-col gap-5 sm:mb-6 xl:flex-row xl:items-end xl:justify-between">
@@ -573,17 +554,14 @@ export default function EmployeeExperienceRequestsPage() {
                 <Sparkles size={14} className="text-[var(--brand-primary)]" />
                 {copy.pageEyebrow}
               </span>
-
               <span className="inline-flex items-center gap-2 rounded-full bg-[var(--success-background)] px-3 py-1.5 text-xs font-bold text-[var(--success)]">
                 <span className="h-2 w-2 rounded-full bg-current" />
                 {copy.live}
               </span>
             </div>
-
             <h1 className="text-2xl font-black tracking-[-0.03em] text-[var(--text-primary)] sm:text-3xl lg:text-[34px]">
               {copy.pageTitle}
             </h1>
-
             <p className="mt-2 max-w-3xl text-sm leading-7 text-[var(--text-secondary)] sm:text-[15px]">
               {copy.pageDescription}
             </p>
@@ -594,25 +572,18 @@ export default function EmployeeExperienceRequestsPage() {
         <section className="grid grid-cols-1 gap-3 sm:gap-4 xl:grid-cols-[minmax(0,1.35fr)_minmax(420px,1fr)]">
           <article className="relative overflow-hidden rounded-[20px] border border-[var(--border-default)] bg-[var(--surface)] p-4 shadow-[var(--shadow-small)] sm:rounded-[22px] sm:p-6">
             <div className="pointer-events-none absolute -end-20 -top-24 h-56 w-56 rounded-full bg-[var(--brand-subtle)] opacity-70 blur-3xl" />
-
             <div className="relative flex items-center gap-4 sm:gap-5">
               <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-[var(--brand-primary)] text-white shadow-[0_10px_30px_rgba(37,99,235,0.18)] sm:h-14 sm:w-14">
                 <Bot size={25} strokeWidth={1.9} />
               </div>
-
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
-                  <h2 className="text-base font-black tracking-tight text-[var(--text-primary)] sm:text-xl">
-                    {copy.manager}
-                  </h2>
-
+                  <h2 className="text-base font-black tracking-tight text-[var(--text-primary)] sm:text-xl">{copy.manager}</h2>
                   <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--success-background)] px-2.5 py-1 text-[11px] font-bold text-[var(--success)]">
                     <Activity size={12} />
                     {isArabic ? "يعمل بشكل طبيعي" : "Operational"}
                   </span>
                 </div>
-
-                {/* الوصف الطويل مخفي على الجوال لتوفير المساحة */}
                 <p className="mt-2 hidden max-w-3xl text-sm leading-6 text-[var(--text-secondary)] sm:block">
                   {copy.managerDescription}
                 </p>
@@ -621,24 +592,9 @@ export default function EmployeeExperienceRequestsPage() {
           </article>
 
           <div className="grid grid-cols-3 gap-2.5 sm:gap-4">
-            <KpiCard
-              icon={<Inbox size={19} />}
-              value={stats.pending.toString()}
-              label={copy.pending}
-              tone="warning"
-            />
-            <KpiCard
-              icon={<CheckCircle2 size={19} />}
-              value={stats.approved.toString()}
-              label={copy.approved}
-              tone="success"
-            />
-            <KpiCard
-              icon={<CircleAlert size={19} />}
-              value={stats.rejected.toString()}
-              label={copy.rejected}
-              tone="critical"
-            />
+            <KpiCard icon={<Inbox size={19} />} value={stats.pending.toString()} label={copy.pending} tone="warning" />
+            <KpiCard icon={<CheckCircle2 size={19} />} value={stats.approved.toString()} label={copy.approved} tone="success" />
+            <KpiCard icon={<CircleAlert size={19} />} value={stats.rejected.toString()} label={copy.rejected} tone="critical" />
           </div>
         </section>
 
@@ -650,55 +606,43 @@ export default function EmployeeExperienceRequestsPage() {
               <div className="flex items-start justify-between gap-4">
                 <div>
                   <div className="flex items-center gap-2">
-                    <MessageSquareText
-                      size={19}
-                      className="text-[var(--brand-primary)]"
-                    />
-                    <h2 className="text-base font-black text-[var(--text-primary)]">
-                      {copy.requests}
-                    </h2>
+                    <MessageSquareText size={19} className="text-[var(--brand-primary)]" />
+                    <h2 className="text-base font-black text-[var(--text-primary)]">{copy.requests}</h2>
                   </div>
-                  <p className="mt-1.5 text-xs leading-5 text-[var(--text-muted)]">
-                    {copy.requestsDescription}
-                  </p>
+                  <p className="mt-1.5 text-xs leading-5 text-[var(--text-muted)]">{copy.requestsDescription}</p>
                 </div>
-
-                <span className="flex h-8 min-w-8 items-center justify-center rounded-lg bg-[var(--surface-muted)] px-2 text-xs font-black text-[var(--text-primary)]">
-                  {filteredRequests.length}
-                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={refresh}
+                    disabled={isFetching}
+                    aria-label={copy.refresh}
+                    className="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border-default)] text-[var(--text-secondary)] disabled:opacity-50"
+                  >
+                    <RefreshCw size={14} className={isFetching ? "animate-spin" : ""} />
+                  </button>
+                  <span className="flex h-8 min-w-8 items-center justify-center rounded-lg bg-[var(--surface-muted)] px-2 text-xs font-black text-[var(--text-primary)]">
+                    {total}
+                  </span>
+                </div>
               </div>
 
               <div className="mt-4">
-                {/* text-base على الجوال (16px) كي لا يكبّر iOS الصفحة عند التركيز */}
                 <input
                   type="search"
                   value={search}
-                  onChange={(event) => setSearch(event.target.value)}
+                  onChange={(event) => {
+                    setSearch(event.target.value);
+                    setPage(1);
+                  }}
                   placeholder={copy.searchPlaceholder}
                   className="h-12 w-full rounded-xl border border-[var(--border-default)] bg-[var(--background)] px-4 text-base text-[var(--text-primary)] outline-none transition placeholder:text-[var(--text-muted)] focus:border-[var(--brand-primary)] focus:bg-[var(--surface)] sm:h-11 sm:text-sm"
                 />
-
                 <div className="mt-3 flex gap-2 overflow-x-auto pb-1">
-                  <FilterButton
-                    active={statusFilter === "all"}
-                    label={copy.all}
-                    onClick={() => setStatusFilter("all")}
-                  />
-                  <FilterButton
-                    active={statusFilter === "pending"}
-                    label={copy.pending}
-                    onClick={() => setStatusFilter("pending")}
-                  />
-                  <FilterButton
-                    active={statusFilter === "approved"}
-                    label={copy.approved}
-                    onClick={() => setStatusFilter("approved")}
-                  />
-                  <FilterButton
-                    active={statusFilter === "rejected"}
-                    label={copy.rejected}
-                    onClick={() => setStatusFilter("rejected")}
-                  />
+                  <FilterButton active={statusFilter === "all"} label={copy.all} onClick={() => changeFilter("all")} />
+                  <FilterButton active={statusFilter === "pending"} label={copy.pending} onClick={() => changeFilter("pending")} />
+                  <FilterButton active={statusFilter === "approved"} label={copy.approved} onClick={() => changeFilter("approved")} />
+                  <FilterButton active={statusFilter === "rejected"} label={copy.rejected} onClick={() => changeFilter("rejected")} />
                 </div>
               </div>
             </div>
@@ -706,34 +650,25 @@ export default function EmployeeExperienceRequestsPage() {
             <div className="p-2.5 sm:p-3">
               {loadState === "loading" ? (
                 <div className="flex min-h-56 flex-col items-center justify-center gap-3 px-6 py-10 text-center">
-                  <Loader2
-                    size={22}
-                    className="animate-spin text-[var(--brand-primary)]"
-                  />
-                  <p className="text-sm font-bold text-[var(--text-muted)]">
-                    {copy.loading}
-                  </p>
+                  <Loader2 size={22} className="animate-spin text-[var(--brand-primary)]" />
+                  <p className="text-sm font-bold text-[var(--text-muted)]">{copy.loading}</p>
                 </div>
               ) : loadState === "error" ? (
                 <div className="flex min-h-56 flex-col items-center justify-center gap-3 px-6 py-10 text-center">
                   <CircleAlert size={22} className="text-[var(--critical)]" />
-                  <p className="text-sm font-bold text-[var(--text-primary)]">
-                    {copy.loadErrorTitle}
-                  </p>
-                  <p className="break-words text-xs text-[var(--text-muted)]">
-                    {loadError}
-                  </p>
+                  <p className="text-sm font-bold text-[var(--text-primary)]">{copy.loadErrorTitle}</p>
+                  <p className="break-words text-xs text-[var(--text-muted)]">{loadError}</p>
                   <button
                     type="button"
-                    onClick={loadRequests}
+                    onClick={refresh}
                     className="mt-1 min-h-11 rounded-lg border border-[var(--border-default)] px-4 text-xs font-bold text-[var(--text-primary)] hover:bg-[var(--surface-muted)]"
                   >
-                    {copy.retryRequests}
+                    {copy.retry}
                   </button>
                 </div>
-              ) : filteredRequests.length > 0 ? (
-                <div className="space-y-2">
-                  {filteredRequests.map((request) => (
+              ) : requests.length > 0 ? (
+                <div className={`space-y-2 ${isFetching ? "pointer-events-none opacity-50" : ""}`}>
+                  {requests.map((request) => (
                     <RequestListItem
                       key={request.id}
                       request={request}
@@ -742,10 +677,7 @@ export default function EmployeeExperienceRequestsPage() {
                       awaitingLabel={isArabic ? "بانتظار قرارك" : "Awaiting you"}
                       onClick={() => {
                         setSelectedRequestId(request.id);
-                        setNote("");
                         setActionMessage(null);
-                        setAttachError("");
-                        setDeductionType("none");
                         setDetailOpen(true);
                       }}
                     />
@@ -756,10 +688,35 @@ export default function EmployeeExperienceRequestsPage() {
                   <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--surface-muted)] text-[var(--text-muted)]">
                     <Search size={20} />
                   </span>
-                  <p className="mt-4 text-sm font-bold text-[var(--text-primary)]">
-                    {copy.noRequests}
-                  </p>
+                  <p className="mt-4 text-sm font-bold text-[var(--text-primary)]">{copy.noRequests}</p>
                 </div>
+              )}
+
+              {/* Pagination */}
+              {loadState === "loaded" && totalPages > 1 && (
+                <nav className="mt-3 flex items-center justify-between gap-2 border-t border-[var(--border-default)] pt-3">
+                  <button
+                    type="button"
+                    onClick={() => setPage((p) => p - 1)}
+                    disabled={page <= 1 || isFetching}
+                    className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-[var(--border-default)] px-3 text-xs font-extrabold text-[var(--text-primary)] disabled:opacity-40"
+                  >
+                    <PrevIcon size={14} />
+                    {copy.previous}
+                  </button>
+                  <span className="text-xs font-bold tabular-nums text-[var(--text-muted)]">
+                    {isArabic ? `صفحة ${page} من ${totalPages}` : `Page ${page} of ${totalPages}`}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setPage((p) => p + 1)}
+                    disabled={page >= totalPages || isFetching}
+                    className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-[var(--border-default)] px-3 text-xs font-extrabold text-[var(--text-primary)] disabled:opacity-40"
+                  >
+                    {copy.next}
+                    <NextIcon size={14} />
+                  </button>
+                </nav>
               )}
             </div>
           </article>
@@ -767,7 +724,6 @@ export default function EmployeeExperienceRequestsPage() {
           {/* Details */}
           {selectedRequest ? (
             <article className={detailShell}>
-              {/* شريط الرجوع (جوال/تابلت فقط) */}
               <div className="sticky top-0 z-20 flex items-center gap-2 border-b border-[var(--border-default)] bg-[var(--surface)] px-3 pb-3 pt-[calc(0.75rem+env(safe-area-inset-top))] xl:hidden">
                 <button
                   type="button"
@@ -787,59 +743,32 @@ export default function EmployeeExperienceRequestsPage() {
 
               <div className="border-b border-[var(--border-default)] px-4 py-4 sm:px-6 sm:py-5">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span
-                    className="text-xs font-extrabold text-[var(--brand-primary)]"
-                    title={selectedRequest.id}
-                  >
+                  <span className="text-xs font-extrabold text-[var(--brand-primary)]" title={selectedRequest.id}>
                     {formatShortReference(selectedRequest.id)}
                   </span>
-
-                  <StatusBadge
-                    status={selectedRequest.status}
-                    locale={locale}
-                  />
+                  <StatusBadge status={selectedRequest.status} locale={locale} />
                 </div>
-
-                <h2 className="mt-2 text-xl font-black tracking-tight text-[var(--text-primary)]">
-                  {selectedRequest.title}
-                </h2>
-
-                <p className="mt-1 text-xs text-[var(--text-muted)]">
-                  {copy.createdAt}: {selectedRequest.createdAt}
-                </p>
+                <h2 className="mt-2 text-xl font-black tracking-tight text-[var(--text-primary)]">{selectedRequest.title}</h2>
+                <p className="mt-1 text-xs text-[var(--text-muted)]">{copy.createdAt}: {selectedRequest.createdAt}</p>
               </div>
 
               <div className="space-y-5 p-4 sm:p-6">
                 <section>
-                  <SectionHeading
-                    icon={<UserRound size={17} />}
-                    title={copy.employee}
-                  />
+                  <SectionHeading icon={<UserRound size={17} />} title={copy.employee} />
                   <div className="mt-3 rounded-2xl border border-[var(--border-default)] bg-[var(--background)] p-4">
-                    <p className="text-[11px] font-bold text-[var(--text-muted)]">
-                      {copy.employeeId}
-                    </p>
-                    <p className="mt-0.5 break-words font-extrabold text-[var(--text-primary)]">
-                      {selectedRequest.employeeName}
-                    </p>
+                    <p className="text-[11px] font-bold text-[var(--text-muted)]">{copy.employeeId}</p>
+                    <p className="mt-0.5 break-words font-extrabold text-[var(--text-primary)]">{selectedRequest.employeeName}</p>
                   </div>
                 </section>
 
                 <section>
-                  <SectionHeading
-                    icon={<CalendarDays size={17} />}
-                    title={copy.request}
-                  />
+                  <SectionHeading icon={<CalendarDays size={17} />} title={copy.request} />
                   {selectedRequest.leaveTypeLabel && (
                     <div className="mt-3 rounded-2xl border border-[var(--border-default)] bg-[var(--background)] p-4">
                       <p className="text-[11px] font-bold text-[var(--text-muted)]">
-                        {selectedRequest.requestType === "leave"
-                          ? copy.leaveType
-                          : copy.correctionType}
+                        {selectedRequest.requestType === "leave" ? copy.leaveType : copy.correctionType}
                       </p>
-                      <p className="font-bold">
-                        {selectedRequest.leaveTypeLabel}
-                      </p>
+                      <p className="font-bold">{selectedRequest.leaveTypeLabel}</p>
                     </div>
                   )}
 
@@ -854,9 +783,7 @@ export default function EmployeeExperienceRequestsPage() {
                           <CalendarDays size={17} />
                         </span>
                         <div className="min-w-0">
-                          <p className="text-[11px] font-bold text-[var(--text-muted)]">
-                            {copy.requestedPeriod}
-                          </p>
+                          <p className="text-[11px] font-bold text-[var(--text-muted)]">{copy.requestedPeriod}</p>
                           <p className="mt-0.5 break-words text-sm font-extrabold text-[var(--text-primary)]">
                             {selectedRequest.requestedDates}
                           </p>
@@ -896,24 +823,11 @@ export default function EmployeeExperienceRequestsPage() {
                             ? `رصيد ${selectedRequest.leaveTypeLabel} للموظف`
                             : `Employee ${selectedRequest.leaveTypeLabel} balance`}
                         </p>
-
                         <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-5">
-                          <BalanceStat
-                            label={copy.balanceAllowance}
-                            value={selectedRequest.leaveBalance.allowance}
-                          />
-                          <BalanceStat
-                            label={copy.balanceUsed}
-                            value={selectedRequest.leaveBalance.approved}
-                          />
-                          <BalanceStat
-                            label={copy.balancePending}
-                            value={selectedRequest.leaveBalance.pending}
-                          />
-                          <BalanceStat
-                            label={copy.balanceRequested}
-                            value={selectedRequest.leaveBalance.requested}
-                          />
+                          <BalanceStat label={copy.balanceAllowance} value={selectedRequest.leaveBalance.allowance} />
+                          <BalanceStat label={copy.balanceUsed} value={selectedRequest.leaveBalance.approved} />
+                          <BalanceStat label={copy.balancePending} value={selectedRequest.leaveBalance.pending} />
+                          <BalanceStat label={copy.balanceRequested} value={selectedRequest.leaveBalance.requested} />
                           <BalanceStat
                             className="col-span-2 sm:col-span-1"
                             label={copy.balanceAfter}
@@ -937,13 +851,9 @@ export default function EmployeeExperienceRequestsPage() {
                   </section>
                 )}
 
-                {/* Approval path (only for requests that run through a workflow) */}
                 {selectedRequest.approval && (
                   <section>
-                    <SectionHeading
-                      icon={<Activity size={17} />}
-                      title={copy.approvalPath}
-                    />
+                    <SectionHeading icon={<Activity size={17} />} title={copy.approvalPath} />
                     <ol className="mt-3 space-y-2">
                       {selectedRequest.approval.steps.map((step) => {
                         const isCurrent =
@@ -964,9 +874,7 @@ export default function EmployeeExperienceRequestsPage() {
                                 {copy.step} {step.order} ·{" "}
                                 {step.name || approverTypeLabels[step.approverType] || step.approverType}
                                 {!step.isRequired && (
-                                  <span className="ms-2 text-[11px] font-bold text-[var(--text-muted)]">
-                                    ({copy.optional})
-                                  </span>
+                                  <span className="ms-2 text-[11px] font-bold text-[var(--text-muted)]">({copy.optional})</span>
                                 )}
                               </p>
 
@@ -975,14 +883,9 @@ export default function EmployeeExperienceRequestsPage() {
                                   {(step.skipReason && skipReasonLabels[step.skipReason]) || copy.skipped}
                                 </span>
                               ) : step.decision ? (
-                                <StatusBadge
-                                  status={step.decision.decision as RequestStatus}
-                                  locale={locale}
-                                />
+                                <StatusBadge status={step.decision.decision as RequestStatus} locale={locale} />
                               ) : isCurrent ? (
-                                <span className="text-xs font-bold text-[var(--brand-primary)]">
-                                  {copy.current}
-                                </span>
+                                <span className="text-xs font-bold text-[var(--brand-primary)]">{copy.current}</span>
                               ) : null}
                             </div>
 
@@ -1012,10 +915,8 @@ export default function EmployeeExperienceRequestsPage() {
                         {canManage && (
                           <button
                             type="button"
-                            disabled={actionState === "working"}
-                            onClick={() =>
-                              void handleRetryEffects(selectedRequest.approval!.instanceId)
-                            }
+                            disabled={busy}
+                            onClick={() => void handleRetryEffects(selectedRequest.approval!.instanceId)}
                             className="min-h-10 rounded-lg border border-red-200 bg-[var(--surface)] px-3 py-1.5 disabled:opacity-50"
                           >
                             {copy.retry}
@@ -1026,7 +927,7 @@ export default function EmployeeExperienceRequestsPage() {
                   </section>
                 )}
 
-                {/* قسم القرار: ثابت أسفل الشاشة على الجوال/التابلت، عادي على xl */}
+                {/* قسم القرار */}
                 <section className="sticky bottom-0 z-10 -mx-4 -mb-4 max-h-[65dvh] overflow-y-auto overscroll-contain border-t border-[var(--border-default)] bg-[var(--surface)] px-4 pb-[calc(1rem+env(safe-area-inset-bottom))] pt-4 shadow-[0_-8px_24px_rgba(15,23,42,0.06)] sm:-mx-6 sm:-mb-6 sm:px-6 xl:static xl:mx-0 xl:mb-0 xl:max-h-none xl:overflow-visible xl:px-0 xl:pb-0 xl:pt-5 xl:shadow-none">
                   {actionMessage && (
                     <div
@@ -1043,9 +944,7 @@ export default function EmployeeExperienceRequestsPage() {
 
                   {selectedRequest.canDecide ? (
                     <>
-                      <p className="mb-1 text-xs font-black text-[var(--text-primary)]">
-                        {copy.requestedAction}
-                      </p>
+                      <p className="mb-1 text-xs font-black text-[var(--text-primary)]">{copy.requestedAction}</p>
                       <p className="mb-3 hidden text-sm leading-7 text-[var(--text-secondary)] sm:block">
                         {copy.requestedActionText}
                       </p>
@@ -1062,18 +961,34 @@ export default function EmployeeExperienceRequestsPage() {
                               ["full_day", isArabic ? "خصم يوم كامل" : "Full day"],
                               ["hours", isArabic ? "عدد ساعات محدد" : "Specific hours"],
                             ] as const).map(([k, label]) => (
-                              <label key={k} className={`flex min-h-11 cursor-pointer items-center gap-2 rounded-xl border px-3 py-2 text-sm font-bold ${
-                                deductionType === k ? "border-[var(--brand-primary)] bg-[var(--brand-subtle)]" : "border-[var(--border-default)]"}`}>
-                                <input type="radio" name="perm-deduction" className="accent-[var(--brand-primary)]"
-                                  checked={deductionType === k} onChange={() => setDeductionType(k)} />
+                              <label
+                                key={k}
+                                className={`flex min-h-11 cursor-pointer items-center gap-2 rounded-xl border px-3 py-2 text-sm font-bold ${
+                                  deductionType === k ? "border-[var(--brand-primary)] bg-[var(--brand-subtle)]" : "border-[var(--border-default)]"
+                                }`}
+                              >
+                                <input
+                                  type="radio"
+                                  name="perm-deduction"
+                                  className="accent-[var(--brand-primary)]"
+                                  checked={deductionType === k}
+                                  onChange={() => setDeductionType(k)}
+                                />
                                 {label}
                               </label>
                             ))}
                           </div>
                           {deductionType === "hours" && (
-                            <input type="number" min="0.25" max="24" step="0.25" dir="ltr" value={deductionHours}
+                            <input
+                              type="number"
+                              min="0.25"
+                              max="24"
+                              step="0.25"
+                              dir="ltr"
+                              value={deductionHours}
                               onChange={(e) => setDeductionHours(e.target.value)}
-                              className="mt-3 h-12 w-full rounded-xl border border-[var(--border-default)] bg-[var(--surface)] px-3 text-base font-bold outline-none focus:border-[var(--brand-primary)] sm:h-11 sm:w-40 sm:text-sm" />
+                              className="mt-3 h-12 w-full rounded-xl border border-[var(--border-default)] bg-[var(--surface)] px-3 text-base font-bold outline-none focus:border-[var(--brand-primary)] sm:h-11 sm:w-40 sm:text-sm"
+                            />
                           )}
                         </div>
                       )}
@@ -1091,7 +1006,7 @@ export default function EmployeeExperienceRequestsPage() {
                         <button
                           type="button"
                           onClick={() => void handleDecision(selectedRequest, "approve")}
-                          disabled={actionState === "working" || (selectedRequest.requestType === "permission" && deductionType === "hours" && !(Number(deductionHours) > 0))}
+                          disabled={busy || (selectedRequest.requestType === "permission" && deductionType === "hours" && !(Number(deductionHours) > 0))}
                           className="inline-flex min-h-12 flex-1 items-center justify-center gap-2 rounded-xl bg-[var(--brand-primary)] px-4 text-sm font-extrabold text-white transition hover:bg-[var(--brand-hover)] active:opacity-80 disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-11"
                         >
                           {actionState === "working" ? (
@@ -1101,11 +1016,10 @@ export default function EmployeeExperienceRequestsPage() {
                           )}
                           {copy.approve}
                         </button>
-
                         <button
                           type="button"
                           onClick={() => void handleDecision(selectedRequest, "reject")}
-                          disabled={actionState === "working" || note.trim().length < 3}
+                          disabled={busy || note.trim().length < 3}
                           className="inline-flex min-h-12 flex-1 items-center justify-center gap-2 rounded-xl border border-red-200 bg-[var(--surface)] px-4 text-sm font-extrabold text-[var(--critical)] transition hover:bg-[var(--critical-background)] active:bg-[var(--critical-background)] disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-11"
                         >
                           <X size={17} strokeWidth={2.4} />
@@ -1114,14 +1028,12 @@ export default function EmployeeExperienceRequestsPage() {
                       </div>
                     </>
                   ) : selectedRequest.status === "pending" ? (
-                    <p className="text-center text-[11px] leading-5 text-[var(--text-muted)]">
-                      {copy.notYourTurn}
-                    </p>
+                    <p className="text-center text-[11px] leading-5 text-[var(--text-muted)]">{copy.notYourTurn}</p>
                   ) : canManage && selectedRequest.requestType === "leave" && selectedRequest.status === "approved" ? (
                     <button
                       type="button"
                       onClick={() => void handleCancelApprovedLeave(selectedRequest)}
-                      disabled={actionState === "working"}
+                      disabled={busy}
                       className="inline-flex min-h-12 w-full items-center justify-center rounded-xl border border-red-200 bg-[var(--surface)] px-4 text-sm font-extrabold text-[var(--critical)] transition hover:bg-[var(--critical-background)] disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-10 sm:w-auto"
                     >
                       {isArabic ? "إلغاء الإجازة المعتمدة" : "Cancel approved leave"}
@@ -1136,9 +1048,7 @@ export default function EmployeeExperienceRequestsPage() {
                 <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-[var(--surface-muted)] text-[var(--text-muted)]">
                   <Inbox size={23} />
                 </span>
-                <p className="mt-4 font-bold text-[var(--text-primary)]">
-                  {copy.selectRequest}
-                </p>
+                <p className="mt-4 font-bold text-[var(--text-primary)]">{copy.selectRequest}</p>
               </div>
             </article>
           )}
@@ -1153,10 +1063,7 @@ export default function EmployeeExperienceRequestsPage() {
 /* -------------------------------------------------------------------------- */
 
 function KpiCard({
-  icon,
-  value,
-  label,
-  tone,
+  icon, value, label, tone,
 }: {
   icon: React.ReactNode;
   value: string;
@@ -1172,32 +1079,18 @@ function KpiCard({
 
   return (
     <article className="flex min-h-[96px] min-w-0 flex-col justify-between rounded-[18px] border border-[var(--border-default)] bg-[var(--surface)] p-3 shadow-[var(--shadow-small)] sm:min-h-[118px] sm:rounded-[20px] sm:p-4">
-      <span
-        className={`flex h-8 w-8 items-center justify-center rounded-xl sm:h-9 sm:w-9 ${toneClasses[tone]}`}
-      >
+      <span className={`flex h-8 w-8 items-center justify-center rounded-xl sm:h-9 sm:w-9 ${toneClasses[tone]}`}>
         {icon}
       </span>
       <div className="mt-2 min-w-0 sm:mt-3">
-        <p className="text-2xl font-black tabular-nums tracking-[-0.04em] text-[var(--text-primary)]">
-          {value}
-        </p>
-        <p className="mt-0.5 truncate text-[11px] font-bold text-[var(--text-muted)] sm:text-xs">
-          {label}
-        </p>
+        <p className="text-2xl font-black tabular-nums tracking-[-0.04em] text-[var(--text-primary)]">{value}</p>
+        <p className="mt-0.5 truncate text-[11px] font-bold text-[var(--text-muted)] sm:text-xs">{label}</p>
       </div>
     </article>
   );
 }
 
-function FilterButton({
-  active,
-  label,
-  onClick,
-}: {
-  active: boolean;
-  label: string;
-  onClick: () => void;
-}) {
+function FilterButton({ active, label, onClick }: { active: boolean; label: string; onClick: () => void }) {
   return (
     <button
       type="button"
@@ -1215,11 +1108,7 @@ function FilterButton({
 }
 
 function RequestListItem({
-  request,
-  selected,
-  locale,
-  awaitingLabel,
-  onClick,
+  request, selected, locale, awaitingLabel, onClick,
 }: {
   request: EmployeeRequest;
   selected: boolean;
@@ -1240,9 +1129,7 @@ function RequestListItem({
       <div className="flex min-w-0 items-start gap-3">
         <span
           className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-xs font-black ${
-            selected
-              ? "bg-[var(--brand-primary)] text-white"
-              : "bg-[var(--surface-muted)] text-[var(--text-secondary)]"
+            selected ? "bg-[var(--brand-primary)] text-white" : "bg-[var(--surface-muted)] text-[var(--text-secondary)]"
           }`}
         >
           <CalendarDays size={16} />
@@ -1251,14 +1138,9 @@ function RequestListItem({
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-start justify-between gap-3">
             <div className="min-w-0">
-              <p className="truncate text-sm font-black text-[var(--text-primary)]">
-                {request.employeeName}
-              </p>
-              <p className="mt-0.5 truncate text-[11px] text-[var(--text-muted)]">
-                {formatShortReference(request.id)}
-              </p>
+              <p className="truncate text-sm font-black text-[var(--text-primary)]">{request.employeeName}</p>
+              <p className="mt-0.5 truncate text-[11px] text-[var(--text-muted)]">{formatShortReference(request.id)}</p>
             </div>
-
             <ChevronRight
               size={18}
               className={`mt-1 shrink-0 text-[var(--text-muted)] transition ${
@@ -1267,9 +1149,7 @@ function RequestListItem({
             />
           </div>
 
-          <p className="mt-2.5 line-clamp-1 text-sm font-bold text-[var(--text-primary)] sm:mt-3">
-            {request.title}
-          </p>
+          <p className="mt-2.5 line-clamp-1 text-sm font-bold text-[var(--text-primary)] sm:mt-3">{request.title}</p>
           {request.leaveTypeLabel && (
             <span className="mt-2 inline-flex items-center rounded-md bg-[var(--brand-subtle)] px-2 py-1 text-[11px] font-extrabold text-[var(--brand-primary)]">
               {request.leaveTypeLabel}
@@ -1289,9 +1169,7 @@ function RequestListItem({
                 {locale === "ar" ? "مرفق" : "Attachment"}
               </span>
             )}
-            <span className="text-[11px] text-[var(--text-muted)]">
-              {request.createdAt}
-            </span>
+            <span className="text-[11px] text-[var(--text-muted)]">{request.createdAt}</span>
           </div>
         </div>
       </div>
@@ -1299,13 +1177,7 @@ function RequestListItem({
   );
 }
 
-function SectionHeading({
-  icon,
-  title,
-}: {
-  icon: React.ReactNode;
-  title: string;
-}) {
+function SectionHeading({ icon, title }: { icon: React.ReactNode; title: string }) {
   return (
     <div className="flex items-center gap-2 text-[var(--text-primary)]">
       <span className="text-[var(--brand-primary)]">{icon}</span>
@@ -1315,10 +1187,7 @@ function SectionHeading({
 }
 
 function BalanceStat({
-  label,
-  value,
-  critical = false,
-  className = "",
+  label, value, critical = false, className = "",
 }: {
   label: string;
   value: number;
@@ -1327,27 +1196,15 @@ function BalanceStat({
 }) {
   return (
     <div className={`min-w-0 rounded-xl border border-[var(--border-default)] bg-[var(--surface)] px-2 py-2.5 text-center ${className}`}>
-      <p
-        className={`text-base font-black tabular-nums ${
-          critical ? "text-[var(--critical)]" : "text-[var(--text-primary)]"
-        }`}
-      >
+      <p className={`text-base font-black tabular-nums ${critical ? "text-[var(--critical)]" : "text-[var(--text-primary)]"}`}>
         {value}
       </p>
-      <p className="mt-0.5 break-words text-[11px] font-bold leading-4 text-[var(--text-muted)]">
-        {label}
-      </p>
+      <p className="mt-0.5 break-words text-[11px] font-bold leading-4 text-[var(--text-muted)]">{label}</p>
     </div>
   );
 }
 
-function StatusBadge({
-  status,
-  locale,
-}: {
-  status: RequestStatus;
-  locale: "ar" | "en";
-}) {
+function StatusBadge({ status, locale }: { status: RequestStatus; locale: "ar" | "en" }) {
   const labels: Record<RequestStatus, string> = {
     pending: locale === "ar" ? "بانتظار المراجعة" : "Pending",
     approved: locale === "ar" ? "تمت الموافقة" : "Approved",
@@ -1363,9 +1220,7 @@ function StatusBadge({
   };
 
   return (
-    <span
-      className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-extrabold ${classes[status]}`}
-    >
+    <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-extrabold ${classes[status]}`}>
       <span className="h-1.5 w-1.5 rounded-full bg-current" />
       {labels[status]}
     </span>

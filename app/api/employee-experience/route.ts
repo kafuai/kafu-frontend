@@ -52,10 +52,16 @@ export async function GET(request: Request) {
   try {
     const supabase = await createSupabaseServerClient();
     const identity = await resolveWorkspaceIdentity(supabase);
-
     const url = new URL(request.url);
     const mineOnly = url.searchParams.get("mine") === "true";
-    
+
+    // Without ?page the response returns everything (employee page keeps working).
+    const paginate = url.searchParams.has("page");
+    const page = Math.max(1, Math.floor(Number(url.searchParams.get("page"))) || 1);
+    const pageSize = Math.min(50, Math.max(1, Math.floor(Number(url.searchParams.get("pageSize"))) || 5));
+    const statusFilter = url.searchParams.get("status") ?? "all";
+    const search = (url.searchParams.get("search") ?? "").trim().toLowerCase();
+
     const role = identity.role ?? "";
 
     // Organization-wide visibility is deliberately separate from workflow participation
@@ -66,14 +72,14 @@ export async function GET(request: Request) {
       canViewAllRequests ||
       hasPermission(role, PERMISSIONS.APPROVALS_VIEW);
 
-      // Anyone can read THEIR OWN requests; the company-wide / approver view needs requests.view.
-   if (!mineOnly && !canViewRequests) {
+    // Anyone can read THEIR OWN requests; the company-wide / approver view needs requests.view.
+    if (!mineOnly && !canViewRequests) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 
     // HR / owner: sees everything and decides requests that have no workflow.
     const canManage = hasPermission(role, PERMISSIONS.APPROVALS_MANAGE);
-    // Employment letters have no workflow yet: same people as before (requests.manage), now enforced.
+    // Employment letters have no workflow yet: same people as before (requests.manage).
     const canManageLetters = hasPermission(role, PERMISSIONS.REQUESTS_MANAGE);
 
     const adminClient = createSupabaseAdminClient();
@@ -81,22 +87,18 @@ export async function GET(request: Request) {
     // Non-mine view lists other employees' rows, so it is filtered below in code (explicit org scope).
     const leaveManager = new LeaveManager(mineOnly ? supabase : adminClient);
     const employmentLetterManager = new EmploymentLetterManager(supabase);
+    const permissionManager = new PermissionManager(mineOnly ? supabase : adminClient);
 
     const employeeIdFilter = mineOnly ? identity.userId : undefined;
 
-    const permissionManager = new PermissionManager(mineOnly ? supabase : adminClient);
-
-    const [allLeave, allLetters, allPermissions] = await Promise.all([
+    const [allLeave, allLetters, allPermissions, approvals] = await Promise.all([
       leaveManager.list(identity.organizationId, employeeIdFilter),
       employmentLetterManager.list(identity.organizationId, employeeIdFilter),
       permissionManager.list(identity.organizationId, employeeIdFilter),
+      mineOnly
+        ? null
+        : loadVisibleApprovals(adminClient, identity.organizationId, identity.userId, canManage),
     ]);
-
-    // Approvals this user is part of (HR: all). Approver sees a request only through its workflow.
-    const approvals = mineOnly
-      ? null
-      : await loadVisibleApprovals(adminClient, identity.organizationId, identity.userId, canManage);
-
     const leaveRequests = mineOnly || canManage
       ? allLeave
       : allLeave.filter((l) => approvals!.views.has(`leave:${l.id}`));
@@ -125,108 +127,21 @@ export async function GET(request: Request) {
       if (error) throw new Error(`Unable to load correction requests: ${error.message}`);
       correctionRows = (data ?? []) as CorrectionRow[];
     }
-
-    // ------------------------------------------------------------------
-    // Allowance per leave type (from the company policy text).
-    // An AI failure only hides the balance, it never breaks the page.
-    // ------------------------------------------------------------------
-    const policyManager = new PolicyManager(supabase);
-
-    const typesToResolve = new Set<LeaveType>(leaveRequests.map((leave) => leave.type));
-    if (mineOnly) typesToResolve.add("annual");
-    typesToResolve.delete("other");
-
-    const allowanceByType = new Map<LeaveType, number | null>();
-    const workingDaysByType = new Map<LeaveType, number[]>();
-
-    await Promise.all(
-      Array.from(typesToResolve).map(async (type) => {
-        try {
-          const { days } = await policyManager.getWorkingDays(identity.organizationId, type);
-          workingDaysByType.set(type, days);
-
-          const policy = await resolveLeavePolicyAllowance({
-            policyManager,
-            organizationId: identity.organizationId,
-            companyId: identity.companyId,
-            employeeId: identity.userId,
-            leaveType: type,
-            userMessage: `How many days of ${type} leave is an employee entitled to per year?`,
-          });
-          allowanceByType.set(type, policy.covered ? policy.days : null);
-        } catch (error) {
-          console.error(`Failed to resolve ${type} leave allowance:`, error);
-          allowanceByType.set(type, null);
-        }
-      }),
-    );
-
-    // Balances use ALL leave of each employee (not only the visible ones).
-    const leaveByEmployee = new Map<string, typeof allLeave>();
-    for (const leave of allLeave) {
-      const list = leaveByEmployee.get(leave.employeeId) ?? [];
-      list.push(leave);
-      leaveByEmployee.set(leave.employeeId, list);
-    }
-
-    const currentYear = Number(
-      new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Riyadh", year: "numeric" }).format(new Date()),
-    );
-
-    const { data: previousUsageRows, error: previousUsageError } = await adminClient
-      .from("employee_leave_usage")
-      .select("employee_user_id, leave_type, leave_year, used_days")
-      .eq("organization_id", identity.organizationId);
-
-    if (previousUsageError) {
-      throw new Error(`Unable to load previous leave usage: ${previousUsageError.message}`);
-    }
-
-    const previousUsageByEmployee = new Map<string, { days: number }>();
-    for (const row of previousUsageRows ?? []) {
-      previousUsageByEmployee.set(
-        `${row.employee_user_id}:${row.leave_type}:${row.leave_year}`,
-        { days: Number(row.used_days) },
-      );
-    }
-
-    const previousUsageOf = (employeeId: string, type: LeaveType, year: number) =>
-      previousUsageByEmployee.get(`${employeeId}:${type}:${year}`) ?? null;
-
     const viewOf = (kind: "leave" | "attendance_correction" | "permission", id: string): ApprovalView | null =>
       approvals?.views.get(`${kind}:${id}`) ?? null;
 
+    // 1) Light list: balances are added later, for the current page only.
     const combined: CombinedItem[] = [
       ...leaveRequests.map((leave): CombinedItem => {
-        let leaveBalance: Record<string, number> | null = null;
-        const allowance = allowanceByType.get(leave.type) ?? null;
-
-        if (allowance !== null) {
-          const workingDays = workingDaysByType.get(leave.type);
-          const balance = calculateLeaveBalance({
-            type: leave.type,
-            year: new Date(leave.startDate).getUTCFullYear(),
-            allowance,
-            existing: leaveByEmployee.get(leave.employeeId) ?? [],
-            previousUsage: previousUsageOf(
-              leave.employeeId,
-              leave.type,
-              new Date(leave.startDate).getUTCFullYear(),
-            ),
-            excludeRequestId: leave.id, // employee balance BEFORE this request
-            workingDays,
-          });
-          const requested = countLeaveDays(leave.startDate, leave.endDate, workingDays);
-          leaveBalance = { ...balance, requested, remainingAfter: balance.remaining - requested };
-        }
-
         const approval = viewOf("leave", leave.id);
         return {
           id: leave.id,
           employeeId: leave.employeeId,
           requestType: "leave",
           leaveType: leave.type,
-          attachment: leave.attachment ? { fileName: leave.attachment.fileName, mimeType: leave.attachment.mimeType, sizeBytes: leave.attachment.sizeBytes } : null,
+          attachment: leave.attachment
+            ? { fileName: leave.attachment.fileName, mimeType: leave.attachment.mimeType, sizeBytes: leave.attachment.sizeBytes }
+            : null,
           status: leave.status,
           reason: leave.reason,
           startDate: leave.startDate,
@@ -234,15 +149,13 @@ export async function GET(request: Request) {
           createdAt: leave.createdAt,
           reviewedBy: leave.reviewedBy,
           reviewedAt: leave.reviewedAt,
-          leaveBalance,
+          leaveBalance: null,
           approval,
-          // workflow => only the current approver; no workflow => HR/owner (legacy direct approval)
-          canDecide: approval
-            ? approval.canDecide
-            : !mineOnly && canManage && leave.status === "pending",
+          // workflow => only the current approver; no workflow => HR/owner
+          canDecide: approval ? approval.canDecide : !mineOnly && canManage && leave.status === "pending",
         };
       }),
-            ...permissionRequests.map((p): CombinedItem => {
+      ...permissionRequests.map((p): CombinedItem => {
         const approval = viewOf("permission", p.id);
         return {
           id: p.id,
@@ -292,6 +205,7 @@ export async function GET(request: Request) {
       }),
     ].sort((a, b) => b.createdAt - a.createdAt);
 
+    // 2) Names (needed for search)
     const profileIds = Array.from(
       new Set([
         ...combined.map((item) => item.employeeId),
@@ -319,16 +233,139 @@ export async function GET(request: Request) {
       }
     }
 
-    const withNames = combined.map((item) => ({
+    const named = combined.map((item) => ({
       ...item,
       employeeName: profilesById.get(item.employeeId) ?? item.employeeId,
       reviewedByName: item.reviewedBy ? profilesById.get(item.reviewedBy) ?? item.reviewedBy : null,
     }));
 
+    // 3) Stats, filter, slice
+    const stats = {
+      pending: named.filter((r) => r.status === "pending").length,
+      approved: named.filter((r) => r.status === "approved").length,
+      rejected: named.filter((r) => r.status === "rejected").length,
+    };
+
+    const filtered = named.filter((r) => {
+      if (statusFilter !== "all" && r.status !== statusFilter) return false;
+      if (!search) return true;
+      const reference = `req-${r.id.replace(/-/g, "").slice(-6)}`;
+      return [r.id, reference, r.employeeId, r.employeeName, r.reason ?? ""].some((value) =>
+        value.toLowerCase().includes(search),
+      );
+    });
+
+    const total = filtered.length;
+    const totalPages = paginate ? Math.max(1, Math.ceil(total / pageSize)) : 1;
+    const currentPage = Math.min(page, totalPages);
+    const pageItems = paginate
+      ? filtered.slice((currentPage - 1) * pageSize, currentPage * pageSize)
+      : filtered;
+
+    // 4) Balances for this page only. An AI failure only hides the balance.
+    const policyManager = new PolicyManager(supabase);
+
+    const typesToResolve = new Set<LeaveType>(
+      pageItems
+        .filter((r) => r.requestType === "leave" && (mineOnly || r.status === "pending"))
+        .map((r) => r.leaveType as LeaveType),
+    );
+    if (mineOnly) typesToResolve.add("annual");
+    typesToResolve.delete("other");
+
+    const allowanceByType = new Map<LeaveType, number | null>();
+    const workingDaysByType = new Map<LeaveType, number[]>();
+
+    await Promise.all(
+      Array.from(typesToResolve).map(async (type) => {
+        try {
+            const [{ days }, policy] = await Promise.all([
+            policyManager.getWorkingDays(identity.organizationId, type),
+            resolveLeavePolicyAllowance({
+              policyManager,
+              organizationId: identity.organizationId,
+              companyId: identity.companyId,
+              employeeId: identity.userId,
+              leaveType: type,
+              userMessage: `How many days of ${type} leave is an employee entitled to per year?`,
+            }),
+          ]);
+          workingDaysByType.set(type, days);
+          allowanceByType.set(type, policy.covered ? policy.days : null);
+        } catch (error) {
+          console.error(`Failed to resolve ${type} leave allowance:`, error);
+          allowanceByType.set(type, null);
+        }
+      }),
+    );
+
+    // Balances use ALL leave of each employee (not only the visible ones).
+    const leaveByEmployee = new Map<string, typeof allLeave>();
+    for (const leave of allLeave) {
+      const list = leaveByEmployee.get(leave.employeeId) ?? [];
+      list.push(leave);
+      leaveByEmployee.set(leave.employeeId, list);
+    }
+
+    const usageEmployeeIds = Array.from(
+      new Set([identity.userId, ...pageItems.map((item) => item.employeeId)]),
+    );
+
+    const { data: previousUsageRows, error: previousUsageError } = await adminClient
+      .from("employee_leave_usage")
+      .select("employee_user_id, leave_type, leave_year, used_days")
+      .eq("organization_id", identity.organizationId)
+      .in("employee_user_id", usageEmployeeIds);
+
+    if (previousUsageError) {
+      throw new Error(`Unable to load previous leave usage: ${previousUsageError.message}`);
+    }
+
+    const previousUsageByEmployee = new Map<string, { days: number }>();
+    for (const row of previousUsageRows ?? []) {
+      previousUsageByEmployee.set(
+        `${row.employee_user_id}:${row.leave_type}:${row.leave_year}`,
+        { days: Number(row.used_days) },
+      );
+    }
+
+    const previousUsageOf = (employeeId: string, type: LeaveType, year: number) =>
+      previousUsageByEmployee.get(`${employeeId}:${type}:${year}`) ?? null;
+
+    const data = pageItems.map((item) => {
+      if (item.requestType !== "leave") return item;
+
+      const type = item.leaveType as LeaveType;
+      const allowance = allowanceByType.get(type) ?? null;
+      if (allowance === null) return item;
+
+      const year = new Date(item.startDate!).getUTCFullYear();
+      const workingDays = workingDaysByType.get(type);
+      const balance = calculateLeaveBalance({
+        type,
+        year,
+        allowance,
+        existing: leaveByEmployee.get(item.employeeId) ?? [],
+        previousUsage: previousUsageOf(item.employeeId, type, year),
+        excludeRequestId: item.id, // employee balance BEFORE this request
+        workingDays,
+      });
+      const requested = countLeaveDays(item.startDate!, item.endDate!, workingDays);
+
+      return {
+        ...item,
+        leaveBalance: { ...balance, requested, remainingAfter: balance.remaining - requested },
+      };
+    });
+
     // Current employee balances (employee page only, ?mine=true).
     const balances: Record<string, ReturnType<typeof calculateLeaveBalance>> = {};
 
     if (mineOnly) {
+      const currentYear = Number(
+        new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Riyadh", year: "numeric" }).format(new Date()),
+      );
+
       for (const [type, allowance] of allowanceByType) {
         if (allowance === null) continue;
         balances[type] = calculateLeaveBalance({
@@ -343,10 +380,14 @@ export async function GET(request: Request) {
     }
 
     return NextResponse.json({
-      data: withNames,
+      data,
       balance: balances.annual ?? null,
       balances,
       canManage,
+      stats,
+      total,
+      totalPages,
+      page: currentPage,
     });
   } catch (error) {
     console.error("Employee Experience requests fetch failed:", error);
@@ -374,15 +415,11 @@ export async function POST(request: Request) {
 
     const profile = createEmployeeExperienceAgentProfile(identity.organizationId);
 
-    const leaveManager = new LeaveManager(supabase);
-    const policyManager = new PolicyManager(supabase);
-    const employmentLetterManager = new EmploymentLetterManager(supabase);
-
     const agent = new EmployeeExperienceAgent(
       profile,
-      leaveManager,
-      policyManager,
-      employmentLetterManager,
+      new LeaveManager(supabase),
+      new PolicyManager(supabase),
+      new EmploymentLetterManager(supabase),
     );
 
     const result = await agent.execute({
@@ -394,7 +431,6 @@ export async function POST(request: Request) {
     });
 
     // Start the company's approval workflow for the new leave request (if one is active).
-    // No active workflow => null => the request stays on the direct HR approval path.
     if (result.type === "leave_request" && result.requestId) {
       try {
         await createApprovalEngine(createSupabaseAdminClient()).start(
@@ -403,7 +439,7 @@ export async function POST(request: Request) {
           result.requestId,
         );
       } catch (approvalError) {
-        // The request itself is saved; it simply stays on the direct HR path if the workflow can't start.
+        // The request is saved; it stays on the direct HR path if the workflow can't start.
         console.error("Approval workflow could not start for leave request:", result.requestId, approvalError);
       }
     }
@@ -414,10 +450,7 @@ export async function POST(request: Request) {
     });
   } catch (error) {
     if (error instanceof LeaveValidationError) {
-      return NextResponse.json(
-        { error: error.message, errors: error.errors },
-        { status: 400 },
-      );
+      return NextResponse.json({ error: error.message, errors: error.errors }, { status: 400 });
     }
     console.error("Employee Experience Agent failed:", error);
 
