@@ -6,33 +6,10 @@ import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import {
-  Banknote,
-  CalendarClock,
-  CalendarDays,
-  CalendarOff,
-  Clock,
-  FileEdit,
-  Inbox,
-  Send,
-  Users,
-  BookOpen,
-  Calculator,
-  UserCheck,
-  BrainCircuit,
-  ChevronDown,
-  LayoutDashboard,
-  LoaderCircle,
-  LogOut,
-  Menu,
-  ShieldCheck,
-  UserRound,
-  Building,
-  LayoutDashboardIcon,
-  BriefcaseBusiness,
-  Fingerprint,
-  Briefcase,
-  Settings,
-  X,
+  Banknote, CalendarClock, CalendarDays, CalendarOff, Clock, FileEdit, Inbox, Send, Users, BookOpen,
+  Calculator, UserCheck, BrainCircuit, ChevronDown, LayoutDashboard, LoaderCircle, LogOut, Menu,
+  ShieldCheck, UserRound, Building, LayoutDashboardIcon, BriefcaseBusiness, Fingerprint, Briefcase,
+  Settings, X,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 
@@ -116,110 +93,77 @@ const navigationItems: readonly NavigationGroup[] = [
       { key: "myRequest", href: "/employee-experience/my-requests", icon: Inbox, permission: PERMISSIONS.EMPLOYEE_USE },
     ],
   },
-  {
-    key: "admin",
-    href: "/admin",
-    icon: ShieldCheck,
-    permission: PERMISSIONS.ALL,
-  },
+  { key: "admin", href: "/admin", icon: ShieldCheck, permission: PERMISSIONS.ALL },
 ] as const;
 
 const HEADER_CONTENT = {
   ar: {
-    login: "تسجيل الدخول",
-    profileTitle: "الملف التعريفي",
-    profileDesc: "بيانات المستخدم والحساب",
-    companyWorkspaceTitle: "مساحة عمل الشركة",
-    companyWorkspaceDesc: "إعدادات المؤسسة والهوية",
-    signingOut: "جارٍ تسجيل الخروج",
-    signOut: "تسجيل الخروج",
-    signOutDesc: "إنهاء الجلسة الحالية بأمان",
-    defaultUser: "مستخدم KAFU",
-    defaultRole: "تنفيذي",
-    userMenuAria: "قائمة المستخدم",
-    userAccountAria: "حساب المستخدم",
-    openMenu: "فتح القائمة",
-    closeMenu: "إغلاق القائمة",
+    profileTitle: "الملف التعريفي", profileDesc: "بيانات المستخدم والحساب",
+    signingOut: "جارٍ تسجيل الخروج", signOut: "تسجيل الخروج", signOutDesc: "إنهاء الجلسة الحالية بأمان",
+    defaultUser: "مستخدم KAFU", userAccountAria: "حساب المستخدم", openMenu: "فتح القائمة", closeMenu: "إغلاق القائمة",
     nav: {
-      workspaceGroup: "مساحة العمل",
-      hrGroup: "الموارد البشرية",
-      corporateBrain: "العقل المؤسسي",
-      digitalWorkforce: "القوى العاملة الرقمية",
-      admin: "لوحة الإدارة",
-      employees: "قائمة الموظفين",
-      requests: "الطلبات",
-      payroll: "مسير الرواتب",
-      policies: "السياسات",
-      attendanceManage: "إدارة الحضور",
-      attendance: "سجل الحضور",
-      setup: "الورديات",
-      holidays: "العطل الرسمية",
-      corrections: "التصحيحات",
-      deductions: "الخصميات",
-      leaves: "الطلبات",
-      submit: "تقديم طلب",
-      dashboard: "لوحة التحكم",
-      departments: "الهيكل التنظيمي",
-      approvals: "سير الموافقات",
-      employeeGroup: "الموظفين",
-      hrDashboard: "لوحة الموارد البشرية",
-      attendanceDashboard: "لوحة الحضور والانصراف",
-      devices: "أجهزة الحضور",
-      myRequest: "طلباتي",
-      recruitment: "التوظيف",
-      jobs: "الوظائف",
-      candidates: "المرشحون",
-      settings: "الإعدادات",
+      workspaceGroup: "مساحة العمل", hrGroup: "الموارد البشرية", corporateBrain: "العقل المؤسسي", admin: "لوحة الإدارة",
+      employees: "قائمة الموظفين", requests: "الطلبات", payroll: "مسير الرواتب", policies: "السياسات",
+      attendanceManage: "إدارة الحضور", attendance: "سجل الحضور", setup: "الورديات", holidays: "العطل الرسمية",
+      deductions: "الخصميات", leaves: "الطلبات", submit: "تقديم طلب", dashboard: "لوحة التحكم",
+      departments: "الهيكل التنظيمي", approvals: "سير الموافقات", employeeGroup: "الموظفين",
+      hrDashboard: "لوحة الموارد البشرية", attendanceDashboard: "لوحة الحضور والانصراف", devices: "أجهزة الحضور",
+      myRequest: "طلباتي", recruitment: "التوظيف", jobs: "الوظائف", settings: "الإعدادات",
     },
   },
   en: {
-    login: "Log In",
-    profileTitle: "Profile",
-    profileDesc: "User and account data",
-    companyWorkspaceTitle: "Company Workspace",
-    companyWorkspaceDesc: "Enterprise settings and identity",
-    signingOut: "Signing out...",
-    signOut: "Sign Out",
-    signOutDesc: "Securely end the current session",
-    defaultUser: "KAFU User",
-    defaultRole: "Executive",
-    userMenuAria: "User menu",
-    userAccountAria: "User account",
-    openMenu: "Open menu",
-    closeMenu: "Close menu",
+    profileTitle: "Profile", profileDesc: "User and account data",
+    signingOut: "Signing out...", signOut: "Sign Out", signOutDesc: "Securely end the current session",
+    defaultUser: "KAFU User", userAccountAria: "User account", openMenu: "Open menu", closeMenu: "Close menu",
     nav: {
-      workspaceGroup: "Workspace",
-      hrGroup: "Human Resources",
-      corporateBrain: "Corporate Brain",
-      digitalWorkforce: "Digital Workforce",
-      admin: "Admin",
-      employees: "Employees List",
-      requests: "Requests",
-      payroll: "Payroll",
-      policies: "Policies",
-      attendanceManage: "Attendance Management",
-      attendance: "Attendance Record",
-      dashboard: "Dashboard",
-      setup: "Shifts",
-      holidays: "Official Holidays",
-      corrections: "Corrections",
-      deductions: "Deductions",
-      leaves: "Requests",
-      submit: "Submit Request",
-      departments: "Organizational Structure",
-      approvals: "Approvals Workflow",
-      employeeGroup: "Employees",
-      hrDashboard: "HR Dashboard",
-      attendanceDashboard: "Attendance & Infractions Dashboard",
-      devices: "Attendance Devices",
-      myRequest: "My Request",
-      recruitment: "Recruitment",
-      jobs: "Jobs",
-      candidates: "Candidates",
-      settings: "Settings",
+      workspaceGroup: "Workspace", hrGroup: "Human Resources", corporateBrain: "Corporate Brain", admin: "Admin",
+      employees: "Employees List", requests: "Requests", payroll: "Payroll", policies: "Policies",
+      attendanceManage: "Attendance Management", attendance: "Attendance Record", setup: "Shifts", holidays: "Official Holidays",
+      deductions: "Deductions", leaves: "Requests", submit: "Submit Request", dashboard: "Dashboard",
+      departments: "Organizational Structure", approvals: "Approvals Workflow", employeeGroup: "Employees",
+      hrDashboard: "HR Dashboard", attendanceDashboard: "Attendance & Infractions Dashboard", devices: "Attendance Devices",
+      myRequest: "My Request", recruitment: "Recruitment", jobs: "Jobs", settings: "Settings",
     },
   },
 } as const;
+
+const LINKS = [["platform", "المنصة", "Platform"], ["flows", "سير العمل", "Workflows"], ["start", "البداية", "Getting started"], ["faq", "الأسئلة", "FAQ"]];
+
+const PUBLIC_CSS = `
+.kp{--c:var(--brand-primary,#2563eb);position:sticky;top:0;z-index:50;padding:12px 12px 0;height:76px}
+.kp.over{margin-bottom:-76px}
+.kp nav{max-width:1000px;margin:auto;display:flex;align-items:center;justify-content:space-between;gap:.75rem;padding:.4rem .5rem .4rem 1rem;padding-inline:1rem .5rem;border-radius:99px;background:color-mix(in srgb,color-mix(in srgb,var(--c) 30%,#020617) 90%,transparent);color:#fff;border:1px solid #ffffff2e;backdrop-filter:blur(14px);box-shadow:0 12px 40px #02061733}
+.kp .links{display:none;gap:4px}
+.kp .links a{padding:.5rem .9rem;border-radius:99px;font-weight:700;transition:.25s}
+.kp .links a:hover{background:var(--c);color:#fff;rotate:-4deg}
+.kp .end{display:flex;align-items:center;gap:.6rem}
+.kp .end button,.kp .end button svg{color:#fff}
+.kp .in{background:#fff;color:#0f172a;font-weight:800;padding:.6rem 1.2rem;border-radius:99px;white-space:nowrap}
+@media(min-width:860px){.kp .links{display:flex}}
+`;
+
+function PublicHeader() {
+  const { locale } = useLocalization();
+  const ar = locale === "ar";
+  const pathname = usePathname();
+  return (
+    <header className={`kp ${pathname === "/" ? "over" : ""}`} dir={ar ? "rtl" : "ltr"}>
+      <style>{PUBLIC_CSS}</style>
+      <nav>
+        <Link href="/" aria-label="KAFU AI">
+          <Image src={ar ? "/brand/kafu-logo-ar-v2.png" : "/brand/kafu-logo-en.png"} alt="KAFU AI" width={112} height={48} style={{ height: "auto" }} priority unoptimized />
+        </Link>
+        <div className="links">
+          {LINKS.map(([id, a, e]) => <Link key={id} href={`/#${id}`}>{ar ? a : e}</Link>)}
+        </div>
+        <div className="end">
+          <LanguageSwitcher />
+          <Link href="/login" className="in">{ar ? "تسجيل الدخول" : "Log in"}</Link>
+        </div>
+      </nav>
+    </header>
+  );
+}
 
 function normalizeText(value: unknown): string | null {
   if (typeof value !== "string") return null;
@@ -253,17 +197,9 @@ function hasPermission(userPermissions: readonly Permission[], required: Permiss
 }
 
 /** رابط أساسي يتفرع منه روابط أخرى في نفس المجموعة => تطابق تام فقط. */
-function isChildLinkActive(
-  group: { children?: readonly SubNavigationItem[] },
-  child: SubNavigationItem,
-  pathname: string,
-): boolean {
-  const isBaseRoute = group.children?.some(
-    (other) => other.href !== child.href && other.href.startsWith(child.href),
-  );
-  return isBaseRoute
-    ? pathname === child.href
-    : pathname === child.href || pathname.startsWith(`${child.href}/`);
+function isChildLinkActive(group: { children?: readonly SubNavigationItem[] }, child: SubNavigationItem, pathname: string): boolean {
+  const isBaseRoute = group.children?.some((other) => other.href !== child.href && other.href.startsWith(child.href));
+  return isBaseRoute ? pathname === child.href : pathname === child.href || pathname.startsWith(`${child.href}/`);
 }
 
 export default function EnterpriseHeader() {
@@ -275,16 +211,13 @@ export default function EnterpriseHeader() {
 
   const userMenuRef = useRef<HTMLDivElement | null>(null);
   const navContainerRef = useRef<HTMLDivElement | null>(null);
-  const firstMenuItemRef = useRef<HTMLAnchorElement | null>(null);
 
   const [user, setUser] = useState<User | null>(null);
-  const [companyName, setCompanyName] = useState<string | null>(null);
   const [permissionRole, setPermissionRole] = useState<string | null>(null);
   const [isUserLoading, setIsUserLoading] = useState(true);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [openNavDropdown, setOpenNavDropdown] = useState<string | null>(null);
   const [isSigningOut, setIsSigningOut] = useState(false);
-
   // قائمة الجوال
   const [isMobileOpen, setIsMobileOpen] = useState(false);
   const [mobileGroup, setMobileGroup] = useState<string | null>(null);
@@ -295,15 +228,11 @@ export default function EnterpriseHeader() {
 
   const visibleNavigationItems = useMemo(() => {
     return navigationItems
-      .map((group) => {
-        if (group.children) {
-          const filteredChildren = group.children.filter(
-            (child) => !child.permission || hasPermission(userPermissions, child.permission),
-          );
-          return { ...group, children: filteredChildren };
-        }
-        return group;
-      })
+      .map((group) =>
+        group.children
+          ? { ...group, children: group.children.filter((child) => !child.permission || hasPermission(userPermissions, child.permission)) }
+          : group,
+      )
       .filter((group) => {
         if (group.children) return group.children.length > 0;
         return !group.permission || hasPermission(userPermissions, group.permission);
@@ -312,37 +241,24 @@ export default function EnterpriseHeader() {
 
   useEffect(() => {
     let isMounted = true;
-    async function loadWorkspaceCompanyAndRole(authenticatedUser: User | null) {
+    async function loadRole(authenticatedUser: User | null) {
       if (!authenticatedUser) {
-        if (isMounted) {
-          setCompanyName(null);
-          setPermissionRole(null);
-        }
+        if (isMounted) setPermissionRole(null);
         return;
       }
       try {
         const identity = await resolveWorkspaceIdentity(supabase);
-        const [{ data: companyData, error: companyError }, { data: membershipData, error: membershipError }] =
-          await Promise.all([
-            supabase.from("companies").select("name").eq("id", identity.companyId).maybeSingle(),
-            supabase
-              .from("organization_memberships")
-              .select("role")
-              .eq("user_id", authenticatedUser.id)
-              .eq("organization_id", identity.organizationId)
-              .maybeSingle(),
-          ]);
-        if (companyError) throw companyError;
-        if (membershipError) throw membershipError;
-        if (!isMounted) return;
-        setCompanyName(normalizeText(companyData?.name));
-        setPermissionRole(normalizeText(membershipData?.role));
+        const { data, error } = await supabase
+          .from("organization_memberships")
+          .select("role")
+          .eq("user_id", authenticatedUser.id)
+          .eq("organization_id", identity.organizationId)
+          .maybeSingle();
+        if (error) throw error;
+        if (isMounted) setPermissionRole(normalizeText(data?.role));
       } catch (error) {
-        console.error("Unable to load workspace company/role:", error);
-        if (isMounted) {
-          setCompanyName(null);
-          setPermissionRole(null);
-        }
+        console.error("Unable to load workspace role:", error);
+        if (isMounted) setPermissionRole(null);
       }
     }
 
@@ -352,19 +268,19 @@ export default function EnterpriseHeader() {
       const authenticatedUser = error ? null : data.user ?? null;
       setUser(authenticatedUser);
       setIsUserLoading(false);
-      await loadWorkspaceCompanyAndRole(authenticatedUser);
+      await loadRole(authenticatedUser);
     }
     void loadAuthenticatedUser();
-    const { data: authenticationListener } = supabase.auth.onAuthStateChange((_event, session) => {
+    const { data: listener } = supabase.auth.onAuthStateChange((_event, session) => {
       if (!isMounted) return;
       const authenticatedUser = session?.user ?? null;
       setUser(authenticatedUser);
       setIsUserLoading(false);
-      void loadWorkspaceCompanyAndRole(authenticatedUser);
+      void loadRole(authenticatedUser);
     });
     return () => {
       isMounted = false;
-      authenticationListener.subscription.unsubscribe();
+      listener.subscription.unsubscribe();
     };
   }, []);
 
@@ -379,12 +295,8 @@ export default function EnterpriseHeader() {
   useEffect(() => {
     function handlePointerDown(event: MouseEvent) {
       const target = event.target as Node;
-      if (isMenuOpen && userMenuRef.current && !userMenuRef.current.contains(target)) {
-        setIsMenuOpen(false);
-      }
-      if (openNavDropdown && navContainerRef.current && !navContainerRef.current.contains(target)) {
-        setOpenNavDropdown(null);
-      }
+      if (isMenuOpen && userMenuRef.current && !userMenuRef.current.contains(target)) setIsMenuOpen(false);
+      if (openNavDropdown && navContainerRef.current && !navContainerRef.current.contains(target)) setOpenNavDropdown(null);
     }
     function handleKeyDown(event: KeyboardEvent) {
       if (event.key === "Escape") {
@@ -411,7 +323,7 @@ export default function EnterpriseHeader() {
     };
   }, [isMobileOpen]);
 
-  // إغلاق قائمة الجوال تلقائيًا عند تكبير الشاشة (تدوير الجهاز / تابلت)
+  // إغلاق قائمة الجوال تلقائيًا عند تكبير الشاشة
   useEffect(() => {
     const query = window.matchMedia("(min-width: 821px)");
     const onChange = (event: MediaQueryListEvent) => {
@@ -454,46 +366,14 @@ export default function EnterpriseHeader() {
     }
   }
 
-  if (!user) {
-    return (
-      <header className="kafu-executive-header" dir={isArabic ? "rtl" : "ltr"}>
-        <div className="kafu-executive-header__inner kafu-public-header__inner">
-          <Link href="/" className="kafu-executive-brand" aria-label="KAFU AI">
-            <Image
-              src="/brand/kafu-logo-en.png"
-              alt="KAFU AI"
-              width={1774}
-              height={887}
-              priority
-              className="kafu-executive-brand__logo"
-              sizes="112px"
-            />
-          </Link>
-          <div className="kafu-executive-header__actions">
-            <LanguageSwitcher />
-            <Link href="/login" className="kafu-public-login">
-              {localT.login}
-            </Link>
-          </div>
-        </div>
-      </header>
-    );
-  }
+  if (!user) return <PublicHeader />;
 
   return (
     <header className="kafu-executive-header" dir={isArabic ? "rtl" : "ltr"}>
       <div className="kafu-executive-header__inner">
         <div className="kafu-executive-header__brand-zone">
           <Link href="/dashboard" className="kafu-executive-brand" aria-label="KAFU AI">
-            <Image
-              src="/brand/kafu-logo-en.png"
-              alt="KAFU AI"
-              width={1774}
-              height={887}
-              priority
-              className="kafu-executive-brand__logo"
-              sizes="112px"
-            />
+            <Image src="/brand/kafu-logo-en.png" alt="KAFU AI" width={1774} height={887} priority className="kafu-executive-brand__logo" sizes="112px" />
           </Link>
           <span className="kafu-executive-header__divider" aria-hidden="true" />
           <div className="kafu-desktop-only">
@@ -506,9 +386,7 @@ export default function EnterpriseHeader() {
           {visibleNavigationItems.map((group) => {
             const Icon = group.icon;
             const isActive = group.href
-              ? group.href === "/"
-                ? pathname === "/"
-                : pathname.startsWith(group.href)
+              ? pathname.startsWith(group.href)
               : group.children?.some((child) => pathname.startsWith(child.href));
             const groupLabel = localT.nav[group.key as keyof typeof localT.nav];
 
@@ -529,10 +407,7 @@ export default function EnterpriseHeader() {
                     <ChevronDown
                       size={14}
                       strokeWidth={2}
-                      style={{
-                        transition: "transform 150ms ease",
-                        transform: openNavDropdown === group.key ? "rotate(180deg)" : "none",
-                      }}
+                      style={{ transition: "transform 150ms ease", transform: openNavDropdown === group.key ? "rotate(180deg)" : "none" }}
                     />
                   </button>
 
@@ -541,12 +416,7 @@ export default function EnterpriseHeader() {
                       {group.children.map((child) => {
                         const ChildIcon = child.icon;
                         return (
-                          <Link
-                            key={child.href}
-                            href={child.href}
-                            className="kafu-nav-dropdown-item"
-                            data-active={isChildLinkActive(group, child, pathname)}
-                          >
+                          <Link key={child.href} href={child.href} className="kafu-nav-dropdown-item" data-active={isChildLinkActive(group, child, pathname)}>
                             <span className="kafu-nav-dropdown-item__icon">
                               <ChildIcon size={16} strokeWidth={1.8} />
                             </span>
@@ -561,14 +431,7 @@ export default function EnterpriseHeader() {
             }
 
             return (
-              <Link
-                key={group.key}
-                href={group.href!}
-                className="kafu-executive-navigation__link"
-                data-active={isActive}
-                aria-label={groupLabel}
-                title={groupLabel}
-              >
+              <Link key={group.key} href={group.href!} className="kafu-executive-navigation__link" data-active={isActive} aria-label={groupLabel} title={groupLabel}>
                 <Icon size={18} strokeWidth={1.8} />
                 <span className="kafu-executive-navigation__label">{groupLabel}</span>
               </Link>
@@ -581,7 +444,6 @@ export default function EnterpriseHeader() {
           <LanguageSwitcher />
           <span className="kafu-executive-header__divider" aria-hidden="true" />
 
-          {/* زر قائمة الجوال */}
           <button
             type="button"
             className="kafu-mobile-toggle"
@@ -594,13 +456,7 @@ export default function EnterpriseHeader() {
           </button>
 
           <div ref={userMenuRef} className="kafu-executive-user-menu">
-            <button
-              type="button"
-              className="kafu-executive-user"
-              aria-expanded={isMenuOpen}
-              data-open={isMenuOpen}
-              onClick={() => setIsMenuOpen(!isMenuOpen)}
-            >
+            <button type="button" className="kafu-executive-user" aria-expanded={isMenuOpen} data-open={isMenuOpen} onClick={() => setIsMenuOpen(!isMenuOpen)}>
               <span className="kafu-executive-user__avatar">
                 {isUserLoading ? (
                   <LoaderCircle size={16} strokeWidth={1.9} className="kafu-user-spinner" />
@@ -622,19 +478,12 @@ export default function EnterpriseHeader() {
                   <span className="kafu-user-dropdown__avatar">{userInitials}</span>
                   <div className="kafu-user-dropdown__identity">
                     <strong>{userName}</strong>
-                    {user?.email && <small>{user.email}</small>}
+                    {user.email && <small>{user.email}</small>}
                   </div>
                 </div>
-
                 <div className="kafu-user-dropdown__divider" aria-hidden="true" />
-
                 <div className="kafu-user-dropdown__section">
-                  <Link
-                    ref={firstMenuItemRef}
-                    href="/profile"
-                    className="kafu-user-dropdown__item text-start"
-                    role="menuitem"
-                  >
+                  <Link href="/profile" className="kafu-user-dropdown__item text-start" role="menuitem">
                     <span className="kafu-user-dropdown__item-icon">
                       <UserRound size={17} strokeWidth={1.8} />
                     </span>
@@ -644,18 +493,14 @@ export default function EnterpriseHeader() {
                     </span>
                   </Link>
                 </div>
-
                 <div className="kafu-user-dropdown__divider" aria-hidden="true" />
-
                 <div className="kafu-user-dropdown__section">
                   <button
                     type="button"
                     role="menuitem"
                     className="kafu-user-dropdown__item kafu-user-dropdown__item--danger text-start"
                     disabled={isSigningOut}
-                    onClick={() => {
-                      void handleSignOut();
-                    }}
+                    onClick={() => void handleSignOut()}
                   >
                     <span className="kafu-user-dropdown__item-icon">
                       {isSigningOut ? (
@@ -687,7 +532,6 @@ export default function EnterpriseHeader() {
               if (group.children) {
                 const expanded = mobileGroup === group.key;
                 const groupActive = group.children.some((child) => isChildLinkActive(group, child, pathname));
-
                 return (
                   <div key={group.key} className="kafu-mobile-group">
                     <button
@@ -699,25 +543,14 @@ export default function EnterpriseHeader() {
                     >
                       <Icon size={19} strokeWidth={1.8} />
                       <span>{groupLabel}</span>
-                      <ChevronDown
-                        size={16}
-                        strokeWidth={2}
-                        className="kafu-mobile-link__chevron"
-                        data-expanded={expanded}
-                      />
+                      <ChevronDown size={16} strokeWidth={2} className="kafu-mobile-link__chevron" data-expanded={expanded} />
                     </button>
-
                     {expanded && (
                       <div className="kafu-mobile-sublist">
                         {group.children.map((child) => {
                           const ChildIcon = child.icon;
                           return (
-                            <Link
-                              key={child.href}
-                              href={child.href}
-                              className="kafu-mobile-link"
-                              data-active={isChildLinkActive(group, child, pathname)}
-                            >
+                            <Link key={child.href} href={child.href} className="kafu-mobile-link" data-active={isChildLinkActive(group, child, pathname)}>
                               <ChildIcon size={17} strokeWidth={1.8} />
                               <span>{localT.nav[child.key as keyof typeof localT.nav]}</span>
                             </Link>
@@ -730,12 +563,7 @@ export default function EnterpriseHeader() {
               }
 
               return (
-                <Link
-                  key={group.key}
-                  href={group.href!}
-                  className="kafu-mobile-link"
-                  data-active={pathname.startsWith(group.href!)}
-                >
+                <Link key={group.key} href={group.href!} className="kafu-mobile-link" data-active={pathname.startsWith(group.href!)}>
                   <Icon size={19} strokeWidth={1.8} />
                   <span>{groupLabel}</span>
                 </Link>
@@ -744,7 +572,6 @@ export default function EnterpriseHeader() {
           </nav>
 
           <div className="kafu-mobile-divider" aria-hidden="true" />
-
           <div className="kafu-mobile-scope">
             <WorkspaceScopeSwitcher />
           </div>
@@ -757,24 +584,14 @@ export default function EnterpriseHeader() {
                 {user.email && <small dir="ltr">{user.email}</small>}
               </span>
             </div>
-
             <Link href="/profile" className="kafu-mobile-link" data-active={pathname.startsWith("/profile")}>
               <UserRound size={19} strokeWidth={1.8} />
               <span>{localT.profileTitle}</span>
             </Link>
-
             <div className="kafu-mobile-language">
               <LanguageSwitcher />
             </div>
-
-            <button
-              type="button"
-              className="kafu-mobile-link kafu-mobile-link--danger"
-              disabled={isSigningOut}
-              onClick={() => {
-                void handleSignOut();
-              }}
-            >
+            <button type="button" className="kafu-mobile-link kafu-mobile-link--danger" disabled={isSigningOut} onClick={() => void handleSignOut()}>
               {isSigningOut ? (
                 <LoaderCircle size={19} strokeWidth={1.8} className="kafu-user-spinner" />
               ) : (
